@@ -6,7 +6,7 @@
 下次见到你时，她还记得上次聊到哪儿。
 
 > 截图待补：docs/demo.png 尚未生成。桌宠本体是 Electron + Live2D，
-> 需要启动后截一张，不放占位图。
+> 需要启动后截一张，不放占位图。模型的形象参考图见 [4.2](#42-默认模型从哪来)。
 
 ## 她能做什么
 
@@ -129,6 +129,10 @@ python companion/start_all.py
 
 - 发布页：<https://www.bilibili.com/video/BV1KmxY66EZ3/>
 - 标题：【免费live2D模型】大肥鱼人手一只的时代到了！？｜Deepseek小鲸鱼｜连带psd一起分享！
+
+![默认模型「大肥鱼」形象参考](docs/live2d-reference.png)
+
+> 上图是作者原帖的发布图，仅作模型识别参考，版权归原作者**神宫凉子**；如作者要求，可随时从本仓库移除。
 
 本仓库**不附带、不转存**这套资源（体积大，授权归原作者）。请按作者在原帖里的说明自行下载，解压后把 `大肥鱼.model3.json` 和它引用的 `moc3`、纹理、`physics3`、表达式/动作目录整体放进 `<assetDir>/model/`，Cubism 4 运行库放进 `<assetDir>/lib/`，就能和默认 profile 对上。
 
