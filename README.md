@@ -154,6 +154,26 @@ python companion/start_all.py
 
 二次分发或商用请遵守原作者在原帖中的要求；本仓库只提供下载入口，不代替授权。
 
+## 外部组件与获取方式
+
+本仓不分发下列组件（体积或许可原因），请从官方/上游自行获取后按表放置：
+
+| 组件 | 用途 | 获取地址 | 放置位置 |
+|---|---|---|---|
+| Cubism Core（`live2dcubismcore.min.js`） | Live2D 渲染核心 | Live2D 官方 Cubism SDK for Web：<https://www.live2d.com/download/cubism-sdk/download-web/>（许可协议不允许随 GitHub 分发） | `<assetDir>/lib/` |
+| Cubism 4 运行库（`cubism4.min.js`） | Live2D 与 Pixi 桥接 | [guansss/pixi-live2d-display](https://github.com/guansss/pixi-live2d-display)；CDN 可直接取 <https://cdn.jsdelivr.net/npm/pixi-live2d-display/dist/cubism4.min.js> | `<assetDir>/lib/` |
+| PixiJS 6（`pixi.min.js`） | 渲染底座（本机实测 6.5.10） | [pixijs/pixijs v6.5.10](https://github.com/pixijs/pixijs/tree/v6.5.10)；或 <https://unpkg.com/pixi.js@6.x/dist/browser/pixi.min.js> | `<assetDir>/lib/` |
+| 默认模型「大肥鱼」 | 默认形象 | B 站 UP 主神宫凉子原帖：<https://www.bilibili.com/video/BV1KmxY66EZ3/>（见 [4.2](#42-默认模型从哪来)） | `<assetDir>/model/` |
+| TTS 运行时 `llama-tts-server` | VoxCPM2 推理服务（8010） | 上游 [tc-mb/llama.cpp-omni](https://github.com/tc-mb/llama.cpp-omni)（MIT）；预编译二进制见 [Phantivia/llama.cpp-omni](https://github.com/Phantivia/llama.cpp-omni) 的 `tts-*` release | 任意目录，监听 8010 |
+| TTS 模型权重 | `VoxCPM2-BaseLM-F16.gguf`、`VoxCPM2-Acoustic-F16.gguf` | [DennisHuang648/VoxCPM2-GGUF](https://huggingface.co/DennisHuang648/VoxCPM2-GGUF)（由 [openbmb/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) 转换，许可见模型卡） | 挂进容器 `/models` |
+| 灵枢大脑（可选） | 长期记忆 | [FuRongJun-1999/dsh-memory](https://github.com/FuRongJun-1999/dsh-memory) | `vendor/lingshu` 或 `LINGSHU_ROOT` |
+
+说明：
+
+- 带 CUDA 的 Windows 版还需要 NVIDIA 运行库，可用 [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) 发布的 `cudart-llama-bin-win-cuda-*.zip`；这些 DLL 不随本仓分发。
+- 对齐器（Qwen3-ForcedAligner）本仓未启用（`/health` 里 `aligner:false`），需要时自行用 [Qwen/Qwen3-ForcedAligner-0.6B-hf](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf) 转换。
+- 各组件的授权以各自上游为准；本仓只提供获取入口，不代替授权判断。
+
 ## 端口
 
 | 端口 | 用途 |
