@@ -6,7 +6,7 @@
 下次见到你时，她还记得上次聊到哪儿。
 
 > 截图待补：docs/demo.png 尚未生成。桌宠本体是 Electron + Live2D，
-> 需要启动后截一张，不放占位图。
+> 需要启动后截一张，不放占位图。模型的形象参考图见 [4.2](#42-默认模型从哪来)。
 
 ## 她能做什么
 
@@ -134,9 +134,25 @@ python companion/start_all.py
 │   └── cubism4.min.js
 └── model/
     └── <模型名>.model3.json  # 及其引用的 moc3、纹理、motion、expression 等文件
+                              # 默认即 model/大肥鱼.model3.json，来源见 4.2
 ```
 
-默认 profile 使用仓库旧配置中的 `model/大肥鱼.model3.json` 和 `Part46` 隐藏映射；替换模型时在 `pet/config.local.json` 的 `model` 对象填写相对 `.model3.json` 路径与可选 `hiddenParts`。当前只抽离路径和隐藏部件，动作/表情/姿态映射仍受身体库默认行为和模型内置动作名影响，尚未做完全模型无关适配。
+默认 profile 使用 `model/大肥鱼.model3.json` 和 `Part46` 隐藏映射；替换模型时在 `pet/config.local.json` 的 `model` 对象填写相对 `.model3.json` 路径与可选 `hiddenParts`。当前只抽离路径和隐藏部件，动作/表情/姿态映射仍受身体库默认行为和模型内置动作名影响，尚未做完全模型无关适配。
+
+### 4.2 默认模型从哪来
+
+默认模型「大肥鱼」（DeepSeek 小鲸鱼）由 B 站 UP 主 **神宫凉子** 免费分享，原帖连 PSD 一起给了：
+
+- 发布页：<https://www.bilibili.com/video/BV1KmxY66EZ3/>
+- 标题：【免费live2D模型】大肥鱼人手一只的时代到了！？｜Deepseek小鲸鱼｜连带psd一起分享！
+
+![默认模型「大肥鱼」形象参考](docs/live2d-reference.png)
+
+> 上图是作者原帖的发布图，仅作模型识别参考，版权归原作者**神宫凉子**；如作者要求，可随时从本仓库移除。
+
+本仓库**不附带、不转存**这套资源（体积大，授权归原作者）。请按作者在原帖里的说明自行下载，解压后把 `大肥鱼.model3.json` 和它引用的 `moc3`、纹理、`physics3`、表达式/动作目录整体放进 `<assetDir>/model/`，Cubism 4 运行库放进 `<assetDir>/lib/`，就能和默认 profile 对上。
+
+二次分发或商用请遵守原作者在原帖中的要求；本仓库只提供下载入口，不代替授权。
 
 ## 端口
 
@@ -224,9 +240,9 @@ config/
 - 本仓 LICENSE 文件提供 MIT 许可文本。
 - `docs/demo.png` 当前不存在，README 不放空白占位截图；待有授权资产和实机画面后再补。
 - `pet/renderer/index.html` 与 `app.js` 是旧单窗口遗留文件，现有 Electron 主进程只加载 `model.html` 与 `control.html`；目前保留文件但不参与启动。
-- `config/services.json` 中 provider 条目是注册表/界面配置，不代表后端实现。当前 `companion/body.py` 只实现 VoxCPM2 HTTP TTS；`edge_tts` 虽列在选项里但标为“规划中”，合成/探活尚未实现，不可视作免部署兜底。
-- VoxCPM2 是**音色克隆**合成，必须有参考音色：把 `whale-voice.wav` 和与它逐字对应的 `whale-voice.txt` 放进 `companion/assets/`（该目录已在 `.gitignore` 里，音色属个人数据不进仓库）。缺这两个文件时合成会失败，`probe_tts()` 会直接报出缺哪个路径。`vision`、`image`、`control` 也只有部分探测/配置逻辑，没有完整执行链；面板的探测成功不等于该能力已接通。
-- Live2D 运行库、Cubism Core 和模型遵从各自许可，本仓不附带也不自动下载。
+- `config/services.json` 中 provider 条目是注册表/界面配置，不代表后端实现。当前 `companion/body.py` 只实现 VoxCPM2 HTTP TTS；`edge_tts` 虽列在选项里但标为“规划中”，合成/探活尚未实现，不可视作免部署兜底。`vision`、`image`、`control` 也只有部分探测/配置逻辑，没有完整执行链；面板的探测成功不等于该能力已接通。
+- VoxCPM2 是**音色克隆**合成，必须有参考音色：把 `whale-voice.wav` 和与它逐字对应的 `whale-voice.txt` 放进 `companion/assets/`（该目录已在 `.gitignore` 里，音色属个人数据不进仓库）。缺这两个文件时合成会失败，`probe_tts()` 会直接报出缺哪个路径。
+- Live2D 运行库、Cubism Core 和模型遵从各自许可，本仓不附带也不自动下载；默认模型「大肥鱼」的下载入口见 [4.2 默认模型从哪来](#42-默认模型从哪来)。
 
 ## 许可
 
