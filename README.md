@@ -47,7 +47,7 @@ LLM 还会基于错字继续往下聊，越聊越偏。
 git clone https://github.com/FuRongJun-1999/dsh-memory vendor/lingshu
 
 # 2. 或者用环境变量指向已有安装
-set LINGSHU_ROOT=D:\path\to\dsh-memory-main
+set LINGSHU_ROOT=<本机灵枢安装目录>
 ```
 
 没有灵枢也能跑，只是她不记事。
@@ -57,55 +57,102 @@ set LINGSHU_ROOT=D:\path\to\dsh-memory-main
 ### 1. 装依赖
 
 ```bash
-pip install sounddevice numpy faster-whisper
+pip install -r requirements.txt
+# Node.js 18+ required for Electron, tests and the bundled bridge
 cd pet && npm install
+# 可选语音识别：pip install sounddevice numpy faster-whisper
 ```
 
 ### 2. 配置
 
 ```bash
 copy config.local.example.json config.local.json
+copy pet/config.local.example.json pet/config.local.json
 ```
 
-填三个东西：
+按实际用途填写直播间号、B 站登录态与模型服务密钥；密钥写入 `config/secrets.json`，不要填进示例模板或提交。
 
 | 字段 | 说明 |
 |---|---|
 | `bilibili.room_id` | 直播间房间号 |
 | `bilibili.sessdata` | B 站登录态（F12 → Application → Cookies） |
-| `llm.api_key` | 或写进 `config/secrets.json` |
+| `llm.api_key` | 仅在 `config/secrets.json` 配置，不存在时配置面板会提示缺失 |
 
-桌宠另外读一份自己的配置 `pet/config.local.json`（同样在 `.gitignore` 里）：
+桌宠另外读 `pet/config.local.json`（同样在 `.gitignore` 里）。将**已获授权**的 Live2D Cubism 4 运行库与模型资源放入一个本地目录；默认是 `pet/assets/live2d`，也可用 `assetDir` 或环境变量 `PET_ASSET_DIR` 指定。模型资产及 Cubism Core 有各自的许可边界，本仓不打包、不自动下载；请使用你有权分发/使用的资源。
 
 | 字段 | 说明 |
 |---|---|
-| `assetDir` | Live2D 资源目录（含 `lib/` 与 `model/`）。不填则取 `pet/assets/live2d`，也可用环境变量 `PET_ASSET_DIR` |
+| `assetDir` | 本地资源根目录，含 `lib/` 与 `model/`；也可由 `PET_ASSET_DIR` 指定 |
+| `model.modelPath` | 相对于资源根的 `.model3.json` 路径；只允许相对路径，拒绝 URL、绝对路径和 `..` 穿越 |
+| `model.hiddenParts` | 可选部件 ID 白名单列表；未知 ID 会由模型运行库安全忽略 |
+
+未提供有效模型资产时 Electron 会安全退出，不会假装启动成功。仓库自带的 8789 bridge 提供模型页命令轮询与口型 SSE；使用外部 bridge 时需由使用者自行确保服务已运行。若本地 bridge 因 Node.js 缺失或端口冲突未能启动，Companion 其余服务可能仍会启动，但桌宠表情、姿态和口型联动不可用。
 
 **`config.local.json` 和 `config/secrets.json` 已在 `.gitignore` 里，不会被提交。**
 
-### 3. 启动
+### 3. Bridge（表情、姿态、口型联动）
+
+默认 bridge 已包含在仓库，`python companion/start_all.py` 会尝试启动它并监听 `127.0.0.1:8789`；需要 Node.js 在 `PATH` 中。若选择外部兼容实现，可设置 `COMPANION_BRIDGE_DIR` 指向含 `bridge-server.mjs` 的目录。
+
+本地实现位于 `bridge/bridge-server.mjs`。Python 写入端使用 JSON `POST /set`、`/motion`、`/pose`、`/mouth`、`/mouth-batch`；模型页通过 `GET /cmds?since=<seq>` 按序消费命令，并通过 `GET /mouth-stream` SSE 接收口型。
+
+口型默认走 `/mouth-batch`：一次把整段包络（`{points: [[毫秒偏移, 0-100], …]}`）推给前端，由前端按本地时钟逐帧消费，不再每 25ms 建一次短连接；桥不支持该端点时自动退回逐帧 `/mouth`。命令队列有 512 项上限；消费落后导致旧命令被裁剪时，响应包含 `gap: true` 和最早保留序号。外部 bridge 需兼容相同接口；仓库内契约由 HTTP/SSE 集成测试覆盖。
+
+### 4. 启动
 
 ```bash
 python companion/start_all.py
 ```
 
-或者双击 `启动.bat`。
+或者双击 `启动.bat`。启动器不会自动安装 Node.js、Live2D 模型资产或 Cubism 运行库；如选用外部 bridge，也须自行准备。
+
+### 4.1 资源目录结构
+
+将你有权使用的资源按下列结构放入 `assetDir`：
+
+```text
+<assetDir>/
+├── lib/
+│   ├── pixi.min.js
+│   ├── live2dcubismcore.min.js  # Cubism Core，需遵守官方许可
+│   └── cubism4.min.js
+└── model/
+    └── <模型名>.model3.json  # 及其引用的 moc3、纹理、motion、expression 等文件
+```
+
+默认 profile 使用仓库旧配置中的 `model/大肥鱼.model3.json` 和 `Part46` 隐藏映射；替换模型时在 `pet/config.local.json` 的 `model` 对象填写相对 `.model3.json` 路径与可选 `hiddenParts`。当前只抽离路径和隐藏部件，动作/表情/姿态映射仍受身体库默认行为和模型内置动作名影响，尚未做完全模型无关适配。
 
 ## 端口
 
 | 端口 | 用途 |
 |---|---|
-| 8789 | 桥（Python ↔ 桌宠） |
+| 8789 | 本地 bridge（Python ↔ 桌宠命令队列与口型 SSE） |
+| 8776–8778 | 桌宠静态服务备用端口（仅当 8770 被占用） |
 | 8791 | 桌宠控制（齿轮/窗口） |
 | 8792 | 对话记录 + 输入框 |
 | 8793 | 服务配置 |
 | 8795 | 模型控制（23 表情 / 30 姿态） |
 | 8770 | 桌宠静态服务（页面 + 模型资源，主进程内置） |
 
-### 桌宠为什么自己起静态服务
+### 本地网页服务的来源校验
 
-桌宠页面原来用 `file://` 加载，模型纹理却来自 `http://127.0.0.1:8770`，属**跨源**。
-跨源纹理进 WebGL 会污染画布，所以只能关掉 `webSecurity`——等于关掉渲染进程的同源策略。
+8792（对话记录/发送/录音）与 8793（服务商配置/连通性测试）只绑定回环地址；所有 POST 还要求严格同源的 `http Origin`、回环 Host 和 `application/json`，缺失或跨源请求会在业务处理前拒绝。请求体限 64 KiB。GET 也校验 Host，避免 DNS 重绑定域名读取本地数据。
+
+通过条件：浏览器从同一 `127.0.0.1` 或 `localhost` 主机和端口打开页面。直接脚本客户端需要显式提供匹配 Origin；此守卫是防浏览器 CSRF，不是 API 身份认证，也不能阻止本机恶意进程。
+
+对话 Markdown 的同日写入（含回填）使用数据目录中的 `.store.lock` 跨进程串行化，避免 8792 与直播主循环互相覆盖；锁只保障共同访问同一锁文件的本机进程，不适用于不支持文件锁语义的网络文件系统。
+
+B 站直播流遇到连接中断会在本进程内按 1、2、4…秒退避重连（上限 30 秒）；服务器明确拒绝认证时清空内存 token/host 并跳过本地缓存强制重新握手。程序关闭会停止弹幕源与心跳线程。稳定平台 ID（如 `bilibili:123`）写入情景记忆并优先用于召回；只有未提供 ID 的旧条目才按昵称兼容。
+
+「可用的括号标记」词表现由 `companion/marks.py` 中的映射动态列举，并由 `companion/test_marks.py` 检查每个公开词都能落到表情、姿态或动作映射。
+
+8792 的 ASR 入口按 `config/services.json` 当前服务配置读取模型、设备、语言和计算类型；ASR 未启用或所选 provider 尚不支持时返回明确错误，不会静默启动写死的模型。桌宠 8791 的语音开关不再重复实现一份语音逻辑，而是由主进程转发到 8792 的同一入口；8792 不可达或 ASR 未配置时返回明确错误并回滚按钮状态。
+
+### 桌宠静态服务与 Electron 安全边界
+
+模型页与资源统一由 loopback 同源静态服务提供，优先绑定 `127.0.0.1:8770`，端口冲突时只尝试预设备用端口；Electron 两个窗口始终启用 `webSecurity`。静态资源目录缺失或所有预设端口都绑定失败时启动中止，不再退回 `file://` 或关闭同源策略。静态服务只监听回环地址，仍不是本机进程身份认证。
+
+8791 控制端的所有状态变更路由只接受 `POST`，并要求 `X-Body-Action: 1` 与允许的本地 Origin；普通 GET（包括图片标签简单请求）不会触发变更。桌宠自带 UI 的精确来源（静态服务实际选定的 `127.0.0.1` 预设端口）可对许可的 GET `/state` 与 POST 变更路由预检；只允许 `X-Body-Action`，不响应其它 Origin、方法或请求头。只读状态查询保留 GET。
 
 现在主进程内置一个静态服务，把页面和资源放在同一个源下：
 
@@ -114,8 +161,7 @@ python companion/start_all.py
 /*      →  资源目录（lib + model）
 ```
 
-页面 origin 和纹理 origin 一致，`webSecurity: true` 才成立。服务起不来会回退 `file://`（此时
-webSecurity 保持 false），不会白屏。
+页面 origin 和纹理 origin 一致，`webSecurity: true` 才成立。若服务起不来，Electron 会记录安全启动失败并退出，不会退回 `file://`。模型资源库使用同源相对路径，因此备用端口下也不依赖硬编码 8770。
 
 **所以桌宠可以单独跑，不需要先起 `serve.py`：**
 
@@ -156,6 +202,14 @@ config/
 - `coreModel.update()` 会把没被 motion 驱动的参数**重置回默认**
 - Electron 的 `visibilitychange` **检测不到"被遮挡"**
 - faster-whisper 的 `hotwords` **对中文专名基本无效**
+
+## 仓库完整性与未实现能力
+
+- 本仓 LICENSE 文件提供 MIT 许可文本。
+- `docs/demo.png` 当前不存在，README 不放空白占位截图；待有授权资产和实机画面后再补。
+- `pet/renderer/index.html` 与 `app.js` 是旧单窗口遗留文件，现有 Electron 主进程只加载 `model.html` 与 `control.html`；目前保留文件但不参与启动。
+- `config/services.json` 中 provider 条目是注册表/界面配置，不代表后端实现。当前 `companion/body.py` 只实现 VoxCPM2 HTTP TTS；`edge_tts` 虽列在选项里但标为“规划中”，合成/探活尚未实现，不可视作免部署兜底。`vision`、`image`、`control` 也只有部分探测/配置逻辑，没有完整执行链；面板的探测成功不等于该能力已接通。
+- Live2D 运行库、Cubism Core 和模型遵从各自许可，本仓不附带也不自动下载。
 
 ## 许可
 

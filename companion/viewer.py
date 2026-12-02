@@ -23,7 +23,7 @@ import re
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parent
@@ -38,6 +38,40 @@ def _default_data() -> Path:
 
 DATA = _default_data()
 
+
+def _valid_host(headers) -> bool:
+    """只接受访问本机回环服务的 Host，阻断 DNS rebinding。"""
+    try:
+        parsed = urlsplit("//" + (headers.get("Host") or ""))
+        return parsed.hostname in ("127.0.0.1", "localhost") and parsed.port is not None
+    except (TypeError, ValueError):
+        return False
+
+
+def _same_origin(headers) -> bool:
+    """只接受与当前服务 Host 完全同源的浏览器 POST。"""
+    origin = headers.get("Origin")
+    host = headers.get("Host")
+    if not origin or not _valid_host(headers):
+        return False
+    try:
+        parsed = urlsplit(origin)
+        host_parts = urlsplit("//" + host)
+        return (
+            parsed.scheme == "http"
+            and parsed.netloc.lower() == host.lower()
+            and host_parts.hostname in ("127.0.0.1", "localhost")
+            and host_parts.port is not None
+            and parsed.path in ("", "/")
+            and not parsed.query
+            and not parsed.fragment
+            and parsed.username is None
+            and parsed.password is None
+        )
+    except (TypeError, ValueError):
+        return False
+
+
 BLOCK_RE = re.compile(
     r"<!-- id:([0-9a-f]{12}) -->\n## (\d{2}:\d{2}:\d{2}) · (.*?)(?: · (.*?))?\n(.*?)(?=\n<!-- id:|\Z)",
     re.S,
@@ -51,10 +85,29 @@ _BRAIN = None
 
 
 def _voice():
+    """按 providers.py 当前 ASR 服务创建语音输入；未启用时明确拒绝。"""
     global _VOICE
-    if _VOICE is None:
-        from asr import VoiceInput
-        _VOICE = VoiceInput(model_size='small')
+    if _VOICE is not None:
+        return _VOICE
+    from providers import P
+    cfg = P.get('asr')
+    if cfg.get('kind') == 'none' or cfg.get('name') == 'none':
+        raise RuntimeError('语音识别未启用，请先在服务配置中选择 ASR')
+    if cfg.get('name') != 'faster_whisper':
+        raise RuntimeError(f'暂不支持当前 ASR 服务：{cfg.get("name", "unknown")}')
+    from asr import VoiceInput
+    params = cfg.get('params') or {}
+    input_device = params.get('input_device')
+    whisper_device = params.get('whisper_device') or params.get('device') or 'cpu'
+    if whisper_device not in ('cpu', 'cuda', 'auto'):
+        raise RuntimeError(f'无效的 Whisper device：{whisper_device}')
+    _VOICE = VoiceInput(
+        model_size=params.get('model') or 'small',
+        device=input_device,
+        language=params.get('language') or 'zh',
+        compute_type=params.get('compute_type') or 'int8',
+        whisper_device=whisper_device,
+    )
     return _VOICE
 
 
@@ -248,7 +301,7 @@ if(btnMic) btnMic.onclick = async () => {
   recing = true; btnMic.classList.add('on'); btnMic.textContent='录中…';
   say('请说话，停顿约 1.2 秒自动结束');
   try{
-    const r = await fetch('/api/voice', {method:'POST'});
+    const r = await fetch('/api/voice', {method:'POST',headers:{'content-type':'application/json'},body:'{}'});
     const d = await r.json();
     if(d.ok && d.text){ msgEl.value = d.text; msgEl.focus(); say('识别完成，可修改后发送','ok'); }
     else if(d.ok) say('没听清，再说一次','err');
@@ -339,11 +392,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
-        n = int(self.headers.get('content-length') or 0)
         try:
-            payload = json.loads(self.rfile.read(n) or b'{}')
-        except Exception:
-            payload = {}
+            n = int(self.headers.get('content-length') or 0)
+        except (TypeError, ValueError):
+            return self._json({'error': 'invalid content-length'}, 400)
+        if n <= 0 or n > 65536:
+            return self._json({'error': 'invalid request size'}, 400)
+        raw = self.rfile.read(n)
+        if not _same_origin(self.headers):
+            return self._json({'error': 'cross-origin request rejected'}, 403)
+        if self.headers.get_content_type() != 'application/json':
+            return self._json({'error': 'application/json required'}, 415)
+        try:
+            payload = json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return self._json({'error': 'invalid JSON'}, 400)
+        if not isinstance(payload, dict):
+            return self._json({'error': 'JSON object required'}, 400)
+        if u.path not in ('/api/voice', '/api/send'):
+            return self._json({'error': 'not found'}, 404)
 
         if u.path == '/api/voice':
             try:
@@ -383,6 +450,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
+        if not _valid_host(self.headers):
+            return self._json({'error': 'invalid Host'}, 403)
         if u.path in ("/", "/index.html"):
             body = render(parse_qs(u.query))
             self.send_response(200)

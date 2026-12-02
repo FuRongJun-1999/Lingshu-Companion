@@ -6,8 +6,9 @@
 # 子功能：block 写入 / 回填不新增 / 关系累积 / 重启持久 / recover 列出待应答
 # 执行：pytest test_store.py -q
 # 验证方式：5 组断言，对应 MD 方案的三条硬要求
-# 不适用条件：不测并发；不测上万条性能
+# 不适用条件：不测上万条性能；跨进程同日写入由 spawn 回归覆盖
 """
+import multiprocessing
 import shutil
 import tempfile
 from pathlib import Path
@@ -93,3 +94,44 @@ def test_recover_lists_pending(s):
     pending = store.recover()
     assert a in pending
     assert b not in pending
+
+
+def _write_from_process(root: str, prefix: str, count: int) -> None:
+    store = MdStore(root)
+    for i in range(count):
+        store.record_stimulus(
+            actor_id="bilibili:multi",
+            actor_name="并发观众",
+            kind="danmaku",
+            text=f"{prefix}-{i}",
+        )
+    store.close()
+
+
+def test_two_processes_do_not_overwrite_same_day_markdown(tmp_path):
+    """独立进程并发 append 同一日文件，所有互动和关系计数都应保留。"""
+    ctx = multiprocessing.get_context("spawn")
+    workers = [
+        ctx.Process(target=_write_from_process, args=(str(tmp_path), f"p{n}", 8))
+        for n in range(3)
+    ]
+    for p in workers:
+        p.start()
+    for p in workers:
+        p.join(timeout=30)
+    for p in workers:
+        if p.is_alive():
+            p.terminate()
+            p.join()
+            pytest.fail("写进程超时")
+        assert p.exitcode == 0
+
+    store = MdStore(tmp_path)
+    rows = store.recent(100)
+    assert len(rows) == 24
+    texts = {row["stimulus"] for row in rows}
+    assert len(texts) == 24
+    assert all(any(text.startswith(f"p{n}-") for n in range(3)) for text in texts)
+    relation = next((tmp_path / "relations").glob("*.md")).read_text(encoding="utf-8")
+    assert "互动：24 次" in relation
+    store.close()

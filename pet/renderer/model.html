@@ -2,10 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<!-- CSP：script-src 必须含 'unsafe-eval'——PixiJS 6 运行时用 new Function 生成 shader，
-     去掉它模型直接加载失败。脚本来源仍限死 'self' 与 127.0.0.1，等于只允许我们自己提供的代码。
-     frame-ancestors 在 <meta> 里无效，故不写（要它得走响应头）。 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' http://127.0.0.1:*; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:*; connect-src 'self' http://127.0.0.1:*; worker-src 'self' blob:; object-src 'none'; base-uri 'none';">
+<!-- CSP：PixiJS 6 shader 需要 unsafe-eval；库、renderer 脚本只允许同源，桥仅开放回环 8789。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:8789; worker-src 'self' blob:; object-src 'none'; base-uri 'none';">
 <title>model</title>
 <style>
   html, body { margin:0; padding:0; background:transparent; overflow:hidden;
@@ -16,9 +14,9 @@
 </head>
 <body>
   <div id="stage"></div>
-  <script src="http://127.0.0.1:8770/lib/pixi.min.js"></script>
-  <script src="http://127.0.0.1:8770/lib/live2dcubismcore.min.js"></script>
-  <script src="http://127.0.0.1:8770/lib/cubism4.min.js"></script>
+  <script src="/lib/pixi.min.js"></script>
+  <script src="/lib/live2dcubismcore.min.js"></script>
+  <script src="/lib/cubism4.min.js"></script>
   <!-- 身体库：纯逻辑，不依赖 Live2D；顺序必须是 core → index -->
   <script src="../body/core/mouth.js"></script>
   <script src="../body/core/pose.js"></script>

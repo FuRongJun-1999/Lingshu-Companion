@@ -85,10 +85,10 @@ def _memory_block(actor_id: str | None, actor_name: str | None) -> str:
         if summary:
             parts.append(f"- 你记得：{summary}")
 
-    # ② 灵枢情景层（最近聊过什么），按 condition_space.viewer 匹配
+    # ② 灵枢情景层（最近聊过什么），有稳定 actor_id 时优先按 UID，昵称只兼容旧记录
     try:
         from lingshu import recall_block
-        recent = recall_block(name, limit=LS_RECALL_K)
+        recent = recall_block(name, limit=LS_RECALL_K, actor_id=actor_id)
         if recent:
             parts.append("")
             parts.append("## 你们最近聊过")

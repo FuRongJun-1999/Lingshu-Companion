@@ -248,7 +248,7 @@ class Body:
             self._push_mouth(env, started[0])
         done.wait(timeout=60)
         # 说完立刻闭嘴
-        self._get('/mouth?value=0', timeout=0.5)
+        self._post('/mouth', {'value': 0}, timeout=0.5)
         return True
 
     def _envelope(self, wav_path: str, frame_ms: int = 25) -> list:
@@ -289,17 +289,20 @@ class Body:
         return out
 
     def _push_mouth(self, env_or_path: list | str | os.PathLike, base_ts: float) -> None:
-        """按音频时间轴推包络，保证和实际出声对齐。
+        """把整段口型包络交给桥，由前端按本地时钟消费。
 
-        base_ts 是播放线程开始的时间戳（perf_counter）。
-        每一帧都按「该帧应有的时刻」睡到点再发，误差不累积；
-        若单帧已落后超过 50ms 则跳过（尾帧除外），避免网络卡顿后连发旧帧。
+        base_ts 是播放线程开始的时间戳（perf_counter），此处只用于兜底路径。
+        优先一次 POST /mouth-batch（1 次请求替代约 40 次/秒的短连接）；
+        桥不支持该端点时回退到逐帧 /mouth，行为与旧实现一致。
         """
         if isinstance(env_or_path, (str, os.PathLike)):
             env = self._envelope(str(env_or_path))
         else:
             env = list(env_or_path or [])
         if not env:
+            return
+        points = [[int(round(rel_t * 1000)), int(round(v * 100))] for rel_t, v in env]
+        if self._post('/mouth-batch', {'points': points}, timeout=2.0):
             return
         last_idx = len(env) - 1
         for i, (rel_t, v) in enumerate(env):
@@ -310,7 +313,7 @@ class Body:
                 continue
             if delay > 0:
                 time.sleep(delay)
-            self._get('/mouth?value=%d' % int(v * 100), timeout=0.3)
+            self._post('/mouth', {'value': int(v * 100)}, timeout=0.3)
 
     def health(self) -> dict:
         """真实探针（不是 /health）。连续失败时返回 degraded。"""
@@ -328,8 +331,6 @@ class Body:
         acts   : 姿态词，走 /pose（参数注入）
         """
         import json as _json
-        import urllib.parse as _up
-
         ok = False
         now = time.time()
         # 一条台词只对应一个情绪：取第一个，忽略其余，避免同一条里连续闪切
@@ -340,7 +341,7 @@ class Body:
                 picked = name
                 break
         if picked and picked != self._cur_expr and now >= self._expr_hold_until:
-            if self._get("/set?name=" + _up.quote(picked)):
+            if self._post('/set', {'name': picked}):
                 self._cur_expr = picked
                 self._expr_hold_until = now + self.expr_hold
                 ok = True
@@ -348,21 +349,25 @@ class Body:
             try:
                 g = mo.get("group", "Gesture") if isinstance(mo, dict) else "Gesture"
                 i = int(mo.get("index", 0)) if isinstance(mo, dict) else 0
-                if self._get(f"/motion?group={_up.quote(g)}&index={i}"):
+                if self._post('/motion', {'group': g, 'index': i}):
                     ok = True
             except Exception:
                 continue
 
         params = acts_to_params(acts or [])
         if params:
-            q = _up.quote(_json.dumps(params))
-            if self._get(f"/pose?params={q}&ms=2600"):
+            if self._post('/pose', {'params': params, 'ms': 2600}):
                 ok = True
         return ok
 
-    def _get(self, path: str, timeout: float = 1.5) -> bool:
+    def _post(self, path: str, payload: dict | None = None, timeout: float = 1.5) -> bool:
         try:
-            with urllib.request.urlopen(BRIDGE + path, timeout=timeout) as r:
+            body = json.dumps(payload or {}).encode('utf-8')
+            req = urllib.request.Request(
+                BRIDGE + path, data=body, method='POST',
+                headers={'content-type': 'application/json'},
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.status == 200
         except Exception:
             return False

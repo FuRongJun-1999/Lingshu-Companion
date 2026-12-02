@@ -22,7 +22,7 @@ const SIZE_OPEN = { w: 292, h: 588 }   // 加了四个主功能入口后需要�
 
 async function resizeCtrl(open) {
   const s = open ? SIZE_OPEN : SIZE_CLOSED
-  try { await fetch(API + '/ctrlsize?w=' + s.w + '&h=' + s.h, { cache: 'no-store', headers: HDR }) } catch {}
+  try { await fetch(API + '/ctrlsize?w=' + s.w + '&h=' + s.h, { method: 'POST', cache: 'no-store', headers: HDR }) } catch {}
 }
 
 // 齿轮：手动拖动移动控制窗口；未拖动则视为点击
@@ -59,9 +59,9 @@ function relay(kind, data) {
   try { window.pet && window.pet.relay({ kind, data }) } catch {}
 }
 
-async function api(path) {
+async function api(path, method) {
   try {
-    const r = await fetch(API + path, { cache: 'no-store', headers: HDR })
+    const r = await fetch(API + path, { cache: 'no-store', method: method || 'GET', headers: HDR })
     return await r.json()
   } catch { return null }
 }
@@ -83,7 +83,7 @@ pWin.addEventListener('input', () => {
   const v = Number(pWin.value)
   vWin.textContent = v
   clearTimeout(winTimer)
-  winTimer = setTimeout(() => { api('/fit?w=' + v + '&h=' + v) }, 120)
+  winTimer = setTimeout(() => { api('/fit?w=' + v + '&h=' + v, 'POST') }, 120)
 })
 
 // ── 模型缩放（转发给模型窗口）──
@@ -156,7 +156,7 @@ for (const [id, name] of [['btnFull','全身'], ['btnBust','上半身'], ['btnCl
 // ── 主功能入口 ──
 const OPEN = (path, params) => {
   const q = params ? '?' + new URLSearchParams(params) : ''
-  fetch(API + path + q, { headers: HDR }).catch(() => {})
+  fetch(API + path + q, { method: 'POST', headers: HDR }).catch(() => {})
 }
 
 // 聊天：打开对话页面（看 + 发）
@@ -173,12 +173,14 @@ if (btnVoice) btnVoice.addEventListener('click', async () => {
   voiceOn = !voiceOn
   btnVoice.classList.toggle('on', voiceOn)
   try {
-    const r = await fetch(API + '/voice?on=' + (voiceOn ? 1 : 0), { headers: HDR })
+    const r = await fetch(API + '/voice?on=' + (voiceOn ? 1 : 0), { method: 'POST', headers: HDR })
     const d = await r.json()
     if (!d.ok) {
       voiceOn = false
       btnVoice.classList.remove('on')
       hint('语音不可用：' + (d.error || '未配置语音识别'))
+    } else if (d.text) {
+      hint('已识别：' + d.text.slice(0, 24))
     } else {
       hint('语音对话已' + (voiceOn ? '开启' : '关闭'))
     }
@@ -210,10 +212,10 @@ function hint(t) {
 document.getElementById('btnPass').addEventListener('click', async () => {
   const st = await api('/state')
   const on = !(st && st.passthrough)
-  await api('/passthrough?on=' + (on ? 1 : 0))
+  await api('/passthrough?on=' + (on ? 1 : 0), 'POST')
   hint(on ? '穿透已开（按 F8 恢复）' : '穿透已关')
 })
-document.getElementById('btnHide').addEventListener('click', () => api('/hide'))
+document.getElementById('btnHide').addEventListener('click', () => api('/hide', 'POST'))
 
 // 编辑模式：模型窗口可用左键拖动、中键缩放
 let editing = false

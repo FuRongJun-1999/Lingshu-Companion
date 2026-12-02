@@ -126,7 +126,7 @@ npm test
 /*       →   资源目录（lib + model）
 ```
 
-页面 origin = 纹理 origin，`webSecurity: true` 才成立。服务起不来就回退 `file://`
+页面 origin = 纹理 origin，`webSecurity: true` 才成立。当前桌宠启动策略是静态服务起不来即安全退出，不再回退 `file://`。
 （此时 webSecurity 保持 false），不白屏。
 
 资源目录按顺序取：`PET_ASSET_DIR` 环境变量 → `pet/config.local.json` 的 `assetDir` →

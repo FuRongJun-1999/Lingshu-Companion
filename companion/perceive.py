@@ -51,12 +51,15 @@ def bilibili_source(room_id: int, sessdata: str | None = None) -> Iterator[Stimu
     except ImportError:
         return
     d = BilibiliDanmaku(room_id, sessdata=sessdata)
-    for ev in d.events():
-        if ev.kind == "enter":
-            continue
-        yield Stimulus(
-            kind=ev.kind,
-            text=ev.text,
-            actor_id=ev.actor_id,
-            actor_name=ev.actor_name,
-        )
+    try:
+        for ev in d.events():
+            if ev.kind == "enter":
+                continue
+            yield Stimulus(
+                kind=ev.kind,
+                text=ev.text,
+                actor_id=ev.actor_id,
+                actor_name=ev.actor_name,
+            )
+    finally:
+        d.stop()

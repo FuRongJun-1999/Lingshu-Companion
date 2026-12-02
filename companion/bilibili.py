@@ -15,7 +15,7 @@
 # 不适用条件：
 #   - 未登录（uid=0）也能取 token，但风控严格时会失败
 #   - protover=2 只支持 zlib；若服务端强制 brotli(3) 需装 brotli
-#   - 长连接断线由调用方重连，本模块不自动重试
+#   - WebSocket 断线指数退避重连；认证拒绝时强制刷新 token/host 缓存
 # 设计参考：早期实现的 bilibili world（16 字节帧头 / 手写解包 / 高能榜限流思路），
 #           协议为公开格式，此处按 Python 独立实现，未复用其代码。
 """
@@ -42,6 +42,11 @@ OP_HEARTBEAT_REPLY = 3
 OP_MESSAGE = 5
 OP_AUTH = 7
 OP_AUTH_REPLY = 8
+HEARTBEAT_INTERVAL = 25.0
+
+
+class BiliAuthError(RuntimeError):
+    """服务端拒绝弹幕连接认证。"""
 
 HEADER = struct.Struct(">IHHII")   # 总长 / 头长 / 协议版本 / 操作码 / 序列号
 
@@ -217,9 +222,9 @@ class BilibiliDanmaku:
     def _cookies(self) -> dict:
         return {"SESSDATA": self.sessdata} if self.sessdata else {}
 
-    def bootstrap(self) -> int:
-        """四步握手。getDanmuInfo 限流严格，命中缓存时跳过它。"""
-        cached = _load_cache(self.input_room_id)
+    def bootstrap(self, *, force_refresh: bool = False) -> int:
+        """四步握手。getDanmuInfo 限流严格，默认命中缓存时跳过；鉴权失效时可强制刷新。"""
+        cached = None if force_refresh else _load_cache(self.input_room_id)
         if cached:
             self.room_id = int(cached["room_id"])
             self.token = cached["token"]
@@ -309,7 +314,53 @@ class BilibiliDanmaku:
 
     # ---- 连接 ----
 
-    def events(self) -> Iterator[BiliEvent]:
+    def events(self, *, reconnect: bool = True, min_backoff: float = 1.0,
+               max_backoff: float = 30.0) -> Iterator[BiliEvent]:
+        """Stream events and reconnect with bounded exponential backoff.
+
+        Set reconnect=False for one-shot probes/tests. Authentication rejection
+        invalidates the cached connection token and forces a fresh bootstrap.
+        """
+        delay = max(0.0, float(min_backoff))
+        ceiling = max(delay, float(max_backoff))
+        refresh_required = False
+        while not self._stop.is_set():
+            auth_failed = False
+            if not self.token:
+                try:
+                    self.bootstrap(force_refresh=refresh_required)
+                    refresh_required = False
+                except Exception as exc:
+                    print(f"  [bili] 获取连接信息失败: {type(exc).__name__}: {str(exc)[:160]}")
+                    if self._stop.wait(delay):
+                        return
+                    delay = min(ceiling, max(delay * 2, 0.1))
+                    continue
+            try:
+                yield from self._events_once()
+                delay = max(0.0, float(min_backoff))
+            except BiliAuthError as exc:
+                auth_failed = True
+                refresh_required = True
+                self.token = ""
+                self.hosts = []
+                print(f"  [bili] 认证失效，刷新连接信息: {exc}")
+            except Exception as exc:
+                print(f"  [bili] 连接中断: {type(exc).__name__}: {str(exc)[:160]}")
+            if self._stop.is_set() or not reconnect:
+                return
+            if auth_failed:
+                try:
+                    self.bootstrap(force_refresh=True)
+                    refresh_required = False
+                except Exception as exc:
+                    print(f"  [bili] 刷新连接信息失败: {type(exc).__name__}: {str(exc)[:160]}")
+            # 普通断线沿用当前 token；认证失败则不会重用已失效缓存。
+            if self._stop.wait(delay):
+                return
+            delay = min(ceiling, max(delay * 2, 0.1))
+
+    def _events_once(self) -> Iterator[BiliEvent]:
         from websockets.sync.client import connect
 
         if not self.token:
@@ -332,33 +383,58 @@ class BilibiliDanmaku:
         with connect(url, additional_headers=ws_headers, open_timeout=self.timeout,
                      max_size=None) as ws:
             ws.send(_pack(OP_AUTH, auth))
-            last_beat = 0.0
-            while not self._stop.is_set():
-                now = time.time()
-                if now - last_beat > 25:
-                    ws.send(_pack(OP_HEARTBEAT))
-                    last_beat = now
-                try:
-                    raw = ws.recv(timeout=1.0)
-                except TimeoutError:
-                    continue
-                if isinstance(raw, str):
-                    raw = raw.encode()
-                for ver, op, body in _unpack(raw):
-                    if op == OP_AUTH_REPLY:
-                        try:
-                            j = json.loads(body or b"{}")
-                            if j.get("code") not in (0, None):
-                                raise RuntimeError(f"认证失败: {j}")
-                        except json.JSONDecodeError:
-                            pass
-                        continue
-                    if op != OP_MESSAGE:
-                        continue
+            send_lock = threading.Lock()
+            heartbeat_stop = threading.Event()
+            heartbeat_errors: list[BaseException] = []
+
+            def heartbeat_loop() -> None:
+                # 保留旧行为的初始心跳；之后固定周期发送，不受主线程 yield 阻塞影响。
+                while not heartbeat_stop.is_set():
+                    if self._stop.is_set():
+                        return
                     try:
-                        yield from self._parse(body)
-                    except Exception:
+                        with send_lock:
+                            ws.send(_pack(OP_HEARTBEAT))
+                    except Exception as exc:
+                        heartbeat_errors.append(exc)
+                        heartbeat_stop.set()
+                        return
+                    if heartbeat_stop.wait(HEARTBEAT_INTERVAL):
+                        return
+
+            heartbeat = threading.Thread(
+                target=heartbeat_loop, name="bili-heartbeat", daemon=True)
+            heartbeat.start()
+            try:
+                while not self._stop.is_set():
+                    if heartbeat_errors:
+                        raise ConnectionError("WebSocket 心跳发送失败") from heartbeat_errors[0]
+                    try:
+                        raw = ws.recv(timeout=1.0)
+                    except TimeoutError:
+                        if heartbeat_errors:
+                            raise ConnectionError("WebSocket 心跳发送失败") from heartbeat_errors[0]
                         continue
+                    if isinstance(raw, str):
+                        raw = raw.encode()
+                    for ver, op, body in _unpack(raw):
+                        if op == OP_AUTH_REPLY:
+                            try:
+                                j = json.loads(body or b"{}")
+                                if j.get("code") not in (0, None):
+                                    raise BiliAuthError(f"认证失败: {j}")
+                            except json.JSONDecodeError:
+                                pass
+                            continue
+                        if op != OP_MESSAGE:
+                            continue
+                        try:
+                            yield from self._parse(body)
+                        except Exception:
+                            continue
+            finally:
+                heartbeat_stop.set()
+                heartbeat.join(timeout=2.0)
 
     def _parse(self, body: bytes) -> Iterator[BiliEvent]:
         try:
@@ -376,7 +452,7 @@ class BilibiliDanmaku:
             user = info[2]
             yield BiliEvent(
                 kind="danmaku", text=str(text),
-                actor_id=str(user[0]) if user and len(user) > 0 else None,
+                actor_id=f"bilibili:{user[0]}" if user and len(user) > 0 else None,
                 actor_name=str(user[1]) if user and len(user) > 1 else None,
                 raw=j, ts=now,
             )
@@ -385,7 +461,7 @@ class BilibiliDanmaku:
             yield BiliEvent(
                 kind="gift",
                 text=f"{d.get('uname','')} 投喂 {d.get('num',1)} 个 {d.get('giftName','')}",
-                actor_id=str(d.get("uid")) if d.get("uid") else None,
+                actor_id=f"bilibili:{d.get('uid')}" if d.get("uid") else None,
                 actor_name=d.get("uname"), raw=j, ts=now,
             )
         elif cmd == "INTERACT_WORD":
@@ -393,7 +469,7 @@ class BilibiliDanmaku:
             if d.get("msg_type") == 1:
                 yield BiliEvent(
                     kind="enter", text="进入了直播间",
-                    actor_id=str(d.get("uid")) if d.get("uid") else None,
+                    actor_id=f"bilibili:{d.get('uid')}" if d.get("uid") else None,
                     actor_name=d.get("uname"), raw=j, ts=now,
                 )
         elif cmd == "SUPER_CHAT_MESSAGE":
@@ -402,7 +478,7 @@ class BilibiliDanmaku:
             uid = d.get("uid")
             yield BiliEvent(
                 kind="sc", text=str(d.get("message", "")),
-                actor_id=str(uid) if uid else None,
+                actor_id=f"bilibili:{uid}" if uid else None,
                 actor_name=u.get("uname"), raw=j, ts=now,
             )
 

@@ -20,12 +20,15 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent
 REPO = APP.parent
 PET = Path(os.environ.get("COMPANION_PET_DIR") or (REPO / "pet"))
 BRIDGE_DIR = Path(os.environ.get("COMPANION_BRIDGE_DIR") or (REPO / "bridge"))
+BRIDGE_FILE = BRIDGE_DIR / "bridge-server.mjs"
+BRIDGE_EXTERNAL = bool(os.environ.get("COMPANION_BRIDGE_DIR"))
 
 
 def _find_electron() -> Path | None:
@@ -94,18 +97,30 @@ def main() -> int:
 
     if listening(8789):
         print("  - 桥 8789 已在跑，跳过")
-    elif (BRIDGE_DIR / "bridge-server.mjs").exists():
-        spawn(["node", "bridge-server.mjs"], BRIDGE_DIR, "桥 8789")
+    elif BRIDGE_FILE.exists():
+        node = shutil.which("node")
+        if node:
+            spawn([node, "bridge-server.mjs"], BRIDGE_DIR, "外部桥 8789" if BRIDGE_EXTERNAL else "本地桥 8789")
+        else:
+            print("  ✗ 启动 bridge 需要 Node.js（node 不在 PATH）")
     else:
-        print(f"  ✗ 找不到桥服务 {BRIDGE_DIR / 'bridge-server.mjs'}（可设置 COMPANION_BRIDGE_DIR）")
+        print(f"  ✗ 找不到桥服务 {BRIDGE_FILE}（可设置 COMPANION_BRIDGE_DIR）")
+
+    # 等待 bridge ready；监听端口失败时保留事实状态，不假报已启动。
+    if not listening(8789):
+        for _ in range(20):
+            time.sleep(0.1)
+            if listening(8789):
+                break
+        if not listening(8789):
+            print("  ✗ bridge 8789 未就绪；后续桌宠表情、姿态、口型联动不可用")
 
     # 8770 由桌宠主进程自己起（pet/static-server.js）：页面和模型纹理必须同源，
     # 否则 webSecurity 只能关掉。这里不再单独拉 serve.py，避免两边抢端口。
-    if listening(8770):
-        print("  - 8770 已被占用：要么桌宠已在跑，要么有别的静态服务。桌宠会自行挑下一个空闲端口")
+    if any(listening(port) for port in (8770, 8776, 8777, 8778)):
+        print("  - 桌宠静态服务某个预设端口已占用：要么桌宠已在跑，要么有其它服务。桌宠会自行挑第一个可用端口")
 
     # 桌宠起来后 8770/8791 才算就绪，等它一会儿
-    import time
     for _ in range(40):
         if listening(8791):
             break
