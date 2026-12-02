@@ -358,7 +358,11 @@ window.addEventListener('relay-cfg', (e) => {
 })
 window.addEventListener('relay-cmd', (e) => {
   const c = e.detail || {}
-  if (c.type === 'expr' && c.name) setExpression(c.name)
+  if (c.type === 'expr' && c.name) {
+    // 走 body：下发表情的同时锁住待机换表情，否则几秒后就被随机换掉
+    if (body) body.applyExpression(c.name, c.holdMs)
+    else setExpression(c.name)
+  }
   else if (c.type === 'motion') playMotion(c.group, c.index)
 })
 window.addEventListener('relay-zoom', (e) => {

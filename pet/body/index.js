@@ -34,6 +34,8 @@
       throw new Error('body: 核心模块缺失（先加载 core/mouth.js、core/pose.js、core/idle.js）')
     }
 
+    var DEF_EXPR_HOLD_MS = 6000   // 外部表情的默认保护期
+
     var DEFAULT_NOW = function () {
       return (typeof performance !== 'undefined' && performance.now)
         ? performance.now() : Date.now()
@@ -69,7 +71,9 @@
         lastTs = t
         // 顺序不能变：姿态先写，待机看到 active 会让位，口型最后落
         try { pose.tick(sink.setParam) } catch (e) { if (opts.onError) opts.onError('pose: ' + e.message) }
-        try { idle.tick(t, { poseActive: pose.active(), dtMs: dt }) } catch (e) { if (opts.onError) opts.onError('idle: ' + e.message) }
+        // speaking：嘴还张着就不换表情，别把台词说到一半的表情换掉
+        var speaking = mouth.target() > 0.01 || mouth.value() > 0.01
+        try { idle.tick(t, { poseActive: pose.active(), dtMs: dt, speaking: speaking }) } catch (e) { if (opts.onError) opts.onError('idle: ' + e.message) }
         try { sink.setParam('ParamMouthOpenY', mouth.tick(dt)) } catch (e) { if (opts.onError) opts.onError('mouth: ' + e.message) }
         stats.ticks++
       }
@@ -80,6 +84,17 @@
         applyPose: function (params, holdMs) { return pose.apply(params, holdMs) },
         poseActive: function () { return pose.active() },
         setExpression: opts.setExpression || function () {},
+        /**
+         * 外部下发一个表情：立刻应用，并锁住待机换表情 holdMs 毫秒。
+         * 不加这个保护，直播里刚设的表情几秒内就被待机随机换掉。
+         */
+        applyExpression: function (name, holdMs) {
+          var fn = opts.setExpression || function () {}
+          var ms = (holdMs == null) ? DEF_EXPR_HOLD_MS : holdMs
+          if (idle && idle.holdExpression) idle.holdExpression(now(), ms)
+          try { fn(name) } catch (e) { if (opts.onError) opts.onError('expr: ' + e.message) }
+          return true
+        },
         setIdleEnabled: function (v) { idle.setEnabled(v) },
         idleExpr: function () { return idle.expression() },
         stats: function () { return Object.assign({}, stats) },

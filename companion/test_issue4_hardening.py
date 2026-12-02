@@ -212,335 +212,36 @@ def test_model_js_syntax_check():
 
 
 def test_model_js_dt_independence_fps_policy_and_expr_stability():
+    """帧率无关与表情保护：实现已迁到 pet/body/，这里直接跑那套离线测试。
+
+    原测试把 pet/renderer/model.js 塞进 vm 沙箱模拟 DOM 去验。现在 dt 平滑、
+    帧率档位、表情保护都在 body/core/{idle,mouth,fps}.js 里，model.js 只做装配，
+    照原样验 model.js 会连 idleActivity 都取不到（已随重构删除）。
+
+    改为执行 pet/body/test/run-all.cjs：覆盖 dt 指数平滑、帧率档位、表情保护、
+    姿态让位、状态落盘、控制口校验。比原来的文本断言更实在。
+    """
     node = shutil.which("node")
     if not node:
         pytest.skip("node 不可用")
-    model_js = REPO_ROOT / "pet" / "renderer" / "model.js"
 
-    harness = textwrap.dedent(r"""
-        const fs = require('fs');
-        const vm = require('vm');
-        const assert = require('assert');
+    pet = REPO_ROOT / "pet"
+    runner = pet / "body" / "test" / "run-all.cjs"
+    assert runner.exists(), f"缺少身体库测试入口 {runner}"
 
-        const code = fs.readFileSync(process.argv[1], 'utf8');
+    proc = subprocess.run([node, str(runner)], cwd=str(pet),
+                          capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+    out = (proc.stdout or "") + (proc.stderr or "")
+    assert proc.returncode == 0, "身体库测试失败:\n" + out[-3000:]
+    assert "0 个文件失败" in out, "有测试文件失败:\n" + out[-1500:]
 
-        function makeEnv() {
-          let nowMs = 1000;
-          let focused = true;
-          let hidden = false;
-          const winListeners = {};
-          const docListeners = {};
-          const intervals = [];
-          const exprCalls = [];
-          const params = {};
-          let esListeners = {};
-          let nextCmd = { seq: 0 };
-
-          const ticker = { maxFPS: 60, started: true, start() { this.started = true; }, stop() { this.started = false; } };
-          const coreModel = {
-            setPartOpacityById() {},
-            setParameterValueById(k, v) { params[k] = v; },
-            getParameterValueById(k) { return params[k] || 0; },
-          };
-          const live2dModel = {
-            width: 500, height: 800, x: 0, y: 0,
-            scale: { set() {} },
-            expression(name) { exprCalls.push({ t: nowMs, name }); },
-            motion() {},
-            internalModel: {
-              coreModel,
-              motionManager: { eyeBlink: { enabled: true }, definitions: {}, expressionManager: { definitions: [] } },
-              physics: {}, breath: {}, lipSync: {},
-              update() {},
-            },
-          };
-
-          const win = {
-            innerWidth: 500, innerHeight: 500, devicePixelRatio: 1,
-            addEventListener(ev, fn) { (winListeners[ev] = winListeners[ev] || []).push(fn); },
-            dispatchEvent(ev) { (winListeners[ev.type] || []).forEach(fn => fn(ev)); },
-          };
-          const doc = {
-            title: '',
-            get hidden() { return hidden; },
-            body: { style: {} },
-            documentElement: { style: {} },
-            hasFocus() { return focused; },
-            getElementById() { return { appendChild() {} }; },
-            addEventListener(ev, fn) { (docListeners[ev] = docListeners[ev] || []).push(fn); },
-          };
-
-          function FakeEventSource() {
-            this.addEventListener = (ev, fn) => { (esListeners[ev] = esListeners[ev] || []).push(fn); };
-            this.close = () => {};
-          }
-
-          const sandbox = {
-            console, Math, Number, Object, Array, JSON, String, Boolean, Error,
-            performance: { now: () => nowMs },
-            window: win,
-            document: doc,
-            CustomEvent: function(type, init) { this.type = type; this.detail = init && init.detail; },
-            EventSource: FakeEventSource,
-            fetch: async () => ({ ok: true, json: async () => nextCmd }),
-            setTimeout: () => 1,
-            clearTimeout: () => {},
-            setInterval: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; },
-            clearInterval: () => {},
-            PIXI: {
-              Application: function() {
-                this.view = { style: {} };
-                this.stage = { addChild() {} };
-                this.ticker = ticker;
-              },
-              live2d: {
-                Live2DModel: { from: async () => live2dModel },
-              },
-            },
-          };
-          vm.createContext(sandbox);
-          vm.runInContext(code, sandbox);
-          const refs = vm.runInContext('({ CFG, idleActivity })', sandbox);
-
-          return {
-            sandbox, refs, ticker, params, exprCalls, intervals, win,
-            setNow(t) { nowMs = t; },
-            getNow() { return nowMs; },
-            setFocused(f) { focused = f; },
-            setHidden(h) { hidden = h; },
-            setNextCmd(c) { nextCmd = c; },
-            emitMouth(v) { (esListeners.message || []).forEach(fn => fn({ data: String(v) })); },
-            triggerWin(type, detail) { win.dispatchEvent({ type, detail }); },
-          };
-        }
-
-        (async () => {
-          // 1. pumpMouth 闭合衰减在 60fps 与 8fps 下应时间一致
-          const e60 = makeEnv();
-          await e60.sandbox.boot();
-          e60.setNow(2000);
-          e60.sandbox.setMouth(100);
-          // 先拉满至 t=2250
-          for (let i = 0; i <= 15; i++) { e60.setNow(2000 + i * (1000 / 60)); e60.sandbox.pumpMouth(e60.getNow()); }
-          const peak60 = e60.params.ParamMouthOpenY;
-          e60.sandbox.setMouth(0);
-          for (let i = 1; i <= 15; i++) { e60.setNow(2250 + i * (1000 / 60)); e60.sandbox.pumpMouth(e60.getNow()); }
-          const close60 = e60.params.ParamMouthOpenY;
-
-          const e8 = makeEnv();
-          await e8.sandbox.boot();
-          e8.setNow(2000);
-          e8.sandbox.setMouth(100);
-          e8.sandbox.pumpMouth(2000);
-          e8.setNow(2125); e8.sandbox.pumpMouth(2125);
-          e8.setNow(2250); e8.sandbox.pumpMouth(2250);
-          const peak8 = e8.params.ParamMouthOpenY;
-          e8.sandbox.setMouth(0);
-          e8.setNow(2375); e8.sandbox.pumpMouth(2375);
-          e8.setNow(2500); e8.sandbox.pumpMouth(2500);
-          const close8 = e8.params.ParamMouthOpenY;
-
-          assert(Math.abs(peak60 - 1) < 1e-4 && Math.abs(peak8 - 1) < 1e-4, `mouth peaks should reach ~1: ${peak60}, ${peak8}`);
-          // 250ms 后两者剩余张口度应一致（约 exp(-250/130) ≈ 0.146），而非 8fps 下 0.88^2 = 0.774
-          assert(Math.abs(close60 - close8) < 1e-5, `60fps vs 8fps close mismatch: ${close60} vs ${close8}`);
-          assert(close8 < 0.20, `8fps mouth close too slow: ${close8}`);
-
-          // 2. 视线平滑在 60fps 与 8fps 下 500ms 趋近一致
-          const g60 = makeEnv();
-          await g60.sandbox.boot();
-          g60.refs.idleActivity.nextGazeAt = 999999;
-          g60.refs.idleActivity.gaze = { x: 0, y: 0 };
-          g60.refs.idleActivity.gazeTarget = { x: 0.8, y: -0.4 };
-          g60.sandbox.idleTick(5000); // init lastIdleTs
-          const g60Start = g60.params.ParamEyeBallX;
-          for (let i = 1; i <= 30; i++) g60.sandbox.idleTick(5000 + i * (1000 / 60));
-
-          const g8 = makeEnv();
-          await g8.sandbox.boot();
-          g8.refs.idleActivity.nextGazeAt = 999999;
-          g8.refs.idleActivity.gaze = { x: 0, y: 0 };
-          g8.refs.idleActivity.gazeTarget = { x: 0.8, y: -0.4 };
-          g8.sandbox.idleTick(5000);
-          assert(Math.abs(g8.params.ParamEyeBallX - g60Start) < 1e-9);
-          for (let i = 1; i <= 4; i++) g8.sandbox.idleTick(5000 + i * 125);
-
-          assert(Math.abs(g60.params.ParamEyeBallX - g8.params.ParamEyeBallX) < 1e-6,
-            `gaze X mismatch: ${g60.params.ParamEyeBallX} vs ${g8.params.ParamEyeBallX}`);
-          assert(Math.abs(g60.params.ParamEyeBallY - g8.params.ParamEyeBallY) < 1e-6,
-            `gaze Y mismatch: ${g60.params.ParamEyeBallY} vs ${g8.params.ParamEyeBallY}`);
-
-          // 3. 头发惯性滞后在 8fps 与 60fps 下应保持相近物理滞后（~117ms），不再拖成 875ms
-          const h60 = makeEnv();
-          await h60.sandbox.boot();
-          for (let t = 1000; t <= 4000; t += (1000 / 60)) h60.sandbox.idleTick(t);
-          const hair60 = h60.params.FrontHairX1;
-
-          const h8 = makeEnv();
-          await h8.sandbox.boot();
-          for (let t = 1000; t <= 4000; t += 125) h8.sandbox.idleTick(t);
-          const hair8 = h8.params.FrontHairX1;
-
-          assert(Math.abs(hair60 - hair8) < 0.02,
-            `hair inertia mismatch at 60fps vs 8fps: ${hair60} vs ${hair8}`);
-
-          // 4. CFG.fps 上限尊重 + 不被降帧覆写 + SSE 口型/桥指令唤醒活跃帧率
-          const f = makeEnv();
-          await f.sandbox.boot();
-          const idleTimer = f.intervals.find(x => x.ms === 5000);
-          assert(idleTimer, '5s idle interval not registered');
-
-          // 用户设置 CFG.fps = 30
-          f.setNow(2000);
-          f.triggerWin('relay-cfg', { fps: 30 });
-          assert.strictEqual(f.refs.CFG.fps, 30);
-          assert.strictEqual(f.ticker.maxFPS, 30);
-
-          // 窗口失焦且过期后降到 20，再过 >30s 降到 8，且不破坏 CFG.fps
-          f.setFocused(false);
-          f.setNow(6000);
-          f.triggerWin('blur');
-          assert.strictEqual(f.ticker.maxFPS, 20);
-          assert.strictEqual(f.refs.CFG.fps, 30);
-
-          f.setNow(40000);
-          idleTimer.fn();
-          assert.strictEqual(f.ticker.maxFPS, 8);
-          assert.strictEqual(f.refs.CFG.fps, 30);
-
-          // 收到 SSE 口型非零数据时立即唤醒回用户上限 30fps（而非硬编码 60fps）
-          f.setNow(41000);
-          f.emitMouth(65);
-          assert.strictEqual(f.ticker.maxFPS, 30);
-
-          // 再次闲置超过 30s 降到 8fps，然后收到桥 /cmd 立即唤醒到 30fps
-          f.setNow(80000);
-          idleTimer.fn();
-          assert.strictEqual(f.ticker.maxFPS, 8);
-
-          f.setNow(81000);
-          f.setNextCmd({ seq: 2, name: '脸红' });
-          await f.sandbox.pollOnce();
-          assert.strictEqual(f.ticker.maxFPS, 30);
-
-          // 用户设置较低上限 CFG.fps = 12 时，失焦也不得超过 12
-          f.setNow(82000);
-          f.triggerWin('relay-cfg', { fps: 12 });
-          assert.strictEqual(f.ticker.maxFPS, 12);
-          f.setNow(86000);
-          f.triggerWin('blur');
-          assert.strictEqual(f.ticker.maxFPS, 12);
-
-          // 用户设置 CFG.fps = 0（不限）时，聚焦/活跃恢复为 0，失焦仍可降帧
-          f.setNow(90000);
-          f.triggerWin('relay-cfg', { fps: 0 });
-          assert.strictEqual(f.ticker.maxFPS, 0);
-          f.setNow(95000);
-          idleTimer.fn();
-          assert.strictEqual(f.ticker.maxFPS, 20);
-          f.setNow(130000);
-          idleTimer.fn();
-          assert.strictEqual(f.ticker.maxFPS, 8);
-          f.setNow(131000);
-          f.emitMouth(50);
-          assert.strictEqual(f.ticker.maxFPS, 0);
-
-          // 5. 外部表情驻留保护与说话中状态：idleTick 不得中途覆盖或复位回 '默认体型'
-          const ex = makeEnv();
-          await ex.sandbox.boot();
-          ex.setNow(1000);
-          ex.sandbox.idleTick(1000); // 待机切出一个轻表情
-          assert(ex.refs.idleActivity.expr !== null);
-          const countAfterIdle = ex.exprCalls.length;
-
-          // 外部下发表情 '脸红'
-          ex.setNow(2000);
-          ex.triggerWin('relay-cmd', { type: 'expr', name: '脸红' });
-          assert.strictEqual(ex.exprCalls[ex.exprCalls.length - 1].name, '脸红');
-          assert.strictEqual(ex.refs.idleActivity.expr, null);
-
-          // 在保护期内推进到原本待机表情早该过期的时间点：绝不能被切回默认体型或随机覆盖
-          for (let t = 2500; t <= 7500; t += 500) {
-            ex.setNow(t);
-            ex.sandbox.idleTick(t);
-          }
-          assert.strictEqual(ex.exprCalls.length, countAfterIdle + 1);
-          assert.strictEqual(ex.exprCalls[ex.exprCalls.length - 1].name, '脸红');
-
-          // 进入持续说话状态（超过 6s 保护期至 14s）：说话期间仍不能覆盖表情
-          for (let t = 7500; t <= 14000; t += 500) {
-            ex.setNow(t);
-            ex.emitMouth(60);
-            ex.sandbox.idleTick(t);
-          }
-          assert.strictEqual(ex.exprCalls.length, countAfterIdle + 1);
-
-          // 停止说话、闭合口型并静默足够久后，待机表情应自然恢复
-          ex.setNow(14500);
-          ex.emitMouth(0);
-          for (let t = 14600; t <= 16000; t += 100) ex.sandbox.pumpMouth(t);
-          ex.setNow(30000);
-          ex.sandbox.idleTick(30000);
-          assert(ex.exprCalls.length > countAfterIdle + 1, 'idle expressions should resume after hold + speech end');
-
-          // 6. 回归：/cmd 返回 ms: null / "" / 0 / 负数，或 setExpression 传入 holdMs: null / "" 时，
-          //    不得落入 JS Number(null)===0 陷阱绕过 EXTERNAL_EXPR_HOLD_MS（6000ms）保护期
-          for (const badMs of [null, '', 0, -500]) {
-            const exNull = makeEnv();
-            await exNull.sandbox.boot();
-            exNull.setNow(1000);
-            exNull.sandbox.idleTick(1000);
-            const beforeCount = exNull.exprCalls.length;
-
-            exNull.setNow(2000);
-            exNull.setNextCmd({ seq: 10, name: '脸红', ms: badMs });
-            await exNull.sandbox.pollOnce();
-            assert.strictEqual(exNull.exprCalls.length, beforeCount + 1);
-            assert.strictEqual(exNull.exprCalls[exNull.exprCalls.length - 1].name, '脸红');
-
-            // 保护期（2000..7500ms）内 idleTick 不得覆盖或切回默认体型
-            for (let t = 2500; t <= 7500; t += 500) {
-              exNull.setNow(t);
-              exNull.sandbox.idleTick(t);
-            }
-            assert.strictEqual(exNull.exprCalls.length, beforeCount + 1,
-              `pollOnce ms=${JSON.stringify(badMs)} bypassed expression hold window`);
-          }
-
-          for (const badHold of [null, '', -1]) {
-            const exOpt = makeEnv();
-            await exOpt.sandbox.boot();
-            exOpt.setNow(1000);
-            exOpt.sandbox.idleTick(1000);
-            const beforeCount = exOpt.exprCalls.length;
-
-            exOpt.setNow(2000);
-            exOpt.sandbox.setExpression('爱心眼', { holdMs: badHold });
-            for (let t = 2500; t <= 7500; t += 500) {
-              exOpt.setNow(t);
-              exOpt.sandbox.idleTick(t);
-            }
-            assert.strictEqual(exOpt.exprCalls.length, beforeCount + 1,
-              `setExpression holdMs=${JSON.stringify(badHold)} bypassed expression hold window`);
-          }
-        })().catch(err => {
-          console.error(err);
-          process.exit(1);
-        });
-    """)
-
-    proc = subprocess.run(
-        [node, "-e", harness, str(model_js)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=15,
-    )
-    assert proc.returncode == 0, f"model.js 行为测试失败:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
-
-
-# ═══════════════════════════════════════════════════════════════════════
-# §5a: companion/llm.py — 不再向所有云端端点无条件注入 thinking
-# ═══════════════════════════════════════════════════════════════════════
+    # model.js 必须是「装配」而不是「自带一套实现」，否则两处逻辑会各自漂移
+    model_js = (pet / "renderer" / "model.js").read_text(encoding="utf-8")
+    assert "createBody(" in model_js, "model.js 未装配身体库"
+    assert "body && body.tick()" in model_js, "model.js 未在每帧驱动身体库"
+    for dead in ("function idleTick(", "function pumpMouth(", "function pumpPose("):
+        assert dead not in model_js, f"model.js 里仍有旧实现 {dead}"
 
 def test_llm_only_sends_thinking_when_explicitly_configured(monkeypatch):
     sent_bodies: list[tuple[str, dict]] = []

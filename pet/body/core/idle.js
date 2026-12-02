@@ -50,6 +50,7 @@
     var nextExprAt = 0
     var expr = null
     var lastNow = 0
+    var exprLockUntil = 0     // 外部下发表情的保护期，期内不换表情
 
     function rand(a, b) { return a + random() * (b - a) }
     function write(name, value) { try { setParam(name, value) } catch (e) {} }
@@ -147,8 +148,13 @@
         write('ParamEyeBallY', gaze.y)
       }
 
-      // ③ 偶尔换个轻表情
-      if (nowMs > nextExprAt) {
+      // ③ 偶尔换个轻表情。
+      // 但三种情况要让位，否则会把正在演的东西打断：
+      //   · 外部刚下发的表情（台词说到一半被待机换掉）
+      //   · 正在说话（嘴还张着）
+      var speaking = !!ctx.speaking
+      var locked = nowMs < exprLockUntil || speaking
+      if (!locked && nowMs > nextExprAt) {
         if (expr) {
           setExpression(DEFAULT_EXPR)
           expr = null
@@ -164,6 +170,19 @@
 
     return {
       tick: tick,
+      /**
+       * 外部下发了表情：锁住待机换表情一段时间。
+       * 同时把 idle 自己的表情记录清掉——否则到期时它会去复位「默认体型」，
+       * 把别人刚设的表情抹了。
+       */
+      holdExpression: function (nowMs, holdMs) {
+        var ms = Number(holdMs)
+        if (!Number.isFinite(ms) || ms < 0) ms = 0
+        exprLockUntil = Math.max(exprLockUntil, nowMs + ms)
+        nextExprAt = Math.max(nextExprAt, exprLockUntil + 4000)
+        expr = null
+      },
+      exprLocked: function (nowMs) { return nowMs < exprLockUntil },
       enabled: function () { return enabled },
       setEnabled: function (v) { enabled = !!v },
       expression: function () { return expr },
@@ -174,7 +193,8 @@
         return {
           headHist: headHist.slice(), gaze: { x: gaze.x, y: gaze.y },
           gazeTarget: { x: gazeTarget.x, y: gazeTarget.y },
-          nextGazeAt: nextGazeAt, nextExprAt: nextExprAt, expr: expr, enabled: enabled
+          nextGazeAt: nextGazeAt, nextExprAt: nextExprAt, expr: expr,
+          exprLockUntil: exprLockUntil, enabled: enabled
         }
       },
       restore: function (s) {
@@ -184,6 +204,7 @@
         if (s.gazeTarget) gazeTarget = { x: Number(s.gazeTarget.x) || 0, y: Number(s.gazeTarget.y) || 0 }
         nextGazeAt = Number(s.nextGazeAt) || 0
         nextExprAt = Number(s.nextExprAt) || 0
+        exprLockUntil = Number(s.exprLockUntil) || 0
         expr = s.expr || null
         if (s.enabled != null) enabled = !!s.enabled
       }

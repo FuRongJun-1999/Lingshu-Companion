@@ -4,7 +4,7 @@
 # 功能名：直播系统一键启动
 # 生效条件：Windows；desktop_pet 与 lingshu_companion 目录就位
 # 子功能：
-#   - 按依赖顺序启动：桥 8789 → 模型服务 8770 → 桌宠 → 对话页面 8792 → 直播主循环
+#   - 按依赖顺序启动：桥 8789 → 桌宠（自带 8770/8791）→ 对话页面 8792 → 直播主循环
 #   - 启动前检查端口，已在跑就跳过（可反复执行）
 #   - 用 CREATE_NEW_CONSOLE 让进程独立于当前终端，关掉窗口也不影响
 # 执行：python start_all.py   或双击 启动桌宠.bat
@@ -99,17 +99,15 @@ def main() -> int:
     else:
         print(f"  ✗ 找不到桥服务 {BRIDGE_DIR / 'bridge-server.mjs'}（可设置 COMPANION_BRIDGE_DIR）")
 
+    # 8770 由桌宠主进程自己起（pet/static-server.js）：页面和模型纹理必须同源，
+    # 否则 webSecurity 只能关掉。这里不再单独拉 serve.py，避免两边抢端口。
     if listening(8770):
-        print("  - 模型服务 8770 已在跑，跳过")
-    elif (PET / "serve.py").exists():
-        spawn([sys.executable, "serve.py"], PET, "模型服务 8770")
-    else:
-        print(f"  ✗ 找不到模型服务 {PET / 'serve.py'}（可设置 COMPANION_PET_DIR）")
+        print("  - 8770 已被占用：要么桌宠已在跑，要么有别的静态服务。桌宠会自行挑下一个空闲端口")
 
-    # 等模型服务起来，桌宠才能加载
+    # 桌宠起来后 8770/8791 才算就绪，等它一会儿
     import time
-    for _ in range(20):
-        if listening(8770):
+    for _ in range(40):
+        if listening(8791):
             break
         time.sleep(0.3)
 

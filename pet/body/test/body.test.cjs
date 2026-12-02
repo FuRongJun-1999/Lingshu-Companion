@@ -103,6 +103,48 @@ function makeSink() {
     'v=' + sink3.writes.ParamMouthOpenY)
 })()
 
+// ───────── 表情保护：待机不许打断外部表情 ─────────
+;(function () {
+  const sink = makeSink()
+  let clock = 10000
+  const exprs = []
+  const body = createBody({
+    sink,
+    now: () => clock,
+    random: () => 0.9,
+    setExpression: (n) => exprs.push(n),
+  })
+
+  // 待机自己会换表情（时间到点上）
+  clock = 20000
+  body.tick()
+  const idleCount = exprs.length
+  ok('待机到点换表情', idleCount >= 1, JSON.stringify(exprs))
+
+  // 外部下发一个，之后一段时间待机不能再换
+  exprs.length = 0
+  body.applyExpression('黑脸', 5000)
+  ok('外部表情立刻应用', exprs[0] === '黑脸', JSON.stringify(exprs))
+
+  exprs.length = 0
+  for (let i = 0; i < 20; i++) { clock += 100; body.tick() }   // 2 秒内
+  ok('保护期内待机不换表情', exprs.length === 0, JSON.stringify(exprs))
+
+  // 保护期过后待机恢复工作
+  for (let i = 0; i < 200; i++) { clock += 100; body.tick() }  // 再 20 秒
+  ok('保护期过后待机恢复', exprs.length > 0, JSON.stringify(exprs))
+
+  // 正在说话（嘴开着）也不换表情
+  const sink2 = makeSink()
+  let c2 = 0
+  const ex2 = []
+  const body2 = createBody({ sink: sink2, now: () => c2, random: () => 0.9,
+    setExpression: (n) => ex2.push(n) })
+  body2.setMouth(100)
+  for (let i = 0; i < 30; i++) { c2 += 100; body2.tick() }
+  ok('说话时不换表情', ex2.length === 0, JSON.stringify(ex2))
+})()
+
 // ───────── 姿态让待机让位 ─────────
 ;(function () {
   const sink = makeSink()
