@@ -940,3 +940,12 @@ def test_viewer_voice_rejects_disabled_asr(monkeypatch):
     })
     with pytest.raises(RuntimeError, match="未启用"):
         viewer._voice()
+
+def test_tts_probe_reports_missing_reference(tmp_path):
+    """缺参考音色时 probe_tts 要说出缺哪个文件，而不是只给 ok=False。"""
+    missing = tmp_path / "absent-voice.wav"
+    r = B.probe_tts(ref=str(missing))
+    assert r["ok"] is False
+    assert r["bytes"] == 0
+    assert "音色参考缺失" in (r["error"] or "")
+    assert str(missing) in r["error"]

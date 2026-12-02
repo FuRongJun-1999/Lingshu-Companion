@@ -208,7 +208,8 @@ config/
 - 本仓 LICENSE 文件提供 MIT 许可文本。
 - `docs/demo.png` 当前不存在，README 不放空白占位截图；待有授权资产和实机画面后再补。
 - `pet/renderer/index.html` 与 `app.js` 是旧单窗口遗留文件，现有 Electron 主进程只加载 `model.html` 与 `control.html`；目前保留文件但不参与启动。
-- `config/services.json` 中 provider 条目是注册表/界面配置，不代表后端实现。当前 `companion/body.py` 只实现 VoxCPM2 HTTP TTS；`edge_tts` 虽列在选项里但标为“规划中”，合成/探活尚未实现，不可视作免部署兜底。`vision`、`image`、`control` 也只有部分探测/配置逻辑，没有完整执行链；面板的探测成功不等于该能力已接通。
+- `config/services.json` 中 provider 条目是注册表/界面配置，不代表后端实现。当前 `companion/body.py` 只实现 VoxCPM2 HTTP TTS；`edge_tts` 虽列在选项里但标为“规划中”，合成/探活尚未实现，不可视作免部署兜底。
+- VoxCPM2 是**音色克隆**合成，必须有参考音色：把 `whale-voice.wav` 和与它逐字对应的 `whale-voice.txt` 放进 `companion/assets/`（该目录已在 `.gitignore` 里，音色属个人数据不进仓库）。缺这两个文件时合成会失败，`probe_tts()` 会直接报出缺哪个路径。`vision`、`image`、`control` 也只有部分探测/配置逻辑，没有完整执行链；面板的探测成功不等于该能力已接通。
 - Live2D 运行库、Cubism Core 和模型遵从各自许可，本仓不附带也不自动下载。
 
 ## 许可

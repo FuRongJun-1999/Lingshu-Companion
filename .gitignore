@@ -7,6 +7,11 @@ config/secrets.json
 data/
 assets/whale-voice.wav
 assets/whale-voice.txt
+# 桌宠运行时状态（窗口位置、界面状态）
+pet/_bounds*.json
+pet/_pet_state.json
+# 音色参考在 companion/assets/（克隆引擎要逐字转写，属于个人音色数据，不进仓库）
+companion/assets/
 
 # 日志
 *.log
