@@ -42,9 +42,9 @@ def _tts_cfg() -> dict:
 
 _c = _tts_cfg().get("params") or {}
 DEFAULT_TTS = _c.get("url") or "http://127.0.0.1:8010"
-#: 音色参考放 assets/whale-voice.wav（不进仓库，自行准备）
-_local_ref = _ASSETS / (_c.get("voice") or "whale-voice.wav")
-DEFAULT_REF = str(_local_ref) if _local_ref.exists() else ""
+#: 音色参考放 companion/assets/whale-voice.wav（不进仓库，自行准备）
+_EXPECTED_REF = _ASSETS / (_c.get("voice") or "whale-voice.wav")
+DEFAULT_REF = str(_EXPECTED_REF) if _EXPECTED_REF.exists() else ""
 #: 兜底文本。实际优先读与 wav 同名的 .txt（克隆引擎要求逐字转写，文本不匹配会导致音色跑偏）
 DEFAULT_REF_TXT = "大家好呀，我是鲸鱼娘。今天的风好舒服，像在海面上飘着一样。"
 
@@ -108,6 +108,11 @@ def probe_tts(*, url: str = DEFAULT_TTS, ref: str = DEFAULT_REF,
     返回 {ok, ms, bytes, error}
     """
     import time as _t
+    if not ref or not Path(ref).is_file():
+        # 克隆引擎必须有参考音色；缺文件时合成会直接返回 False，这里把原因说出来，
+        # 否则面板只会显示“失败”而看不出是缺 whale-voice.wav。
+        return {"ok": False, "ms": 0, "bytes": 0,
+                "error": f"音色参考缺失：{ref or _EXPECTED_REF}"}
     t0 = _t.time()
     fd, path = tempfile.mkstemp(prefix="ls_probe_", suffix=".wav")
     os.close(fd)

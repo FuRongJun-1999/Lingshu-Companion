@@ -38,6 +38,22 @@ LLM 还会基于错字继续往下聊，越聊越偏。
 
 配套还有别名纠错表（`config/aliases.json`），把「林叔」「凌叔」「您叔」自动换成「灵枢」。
 
+## 语音合成（TTS）
+
+当前代码只实现一条链路：**本地 VoxCPM2 音色克隆**（HTTP），不是微软/Edge 自带声音。
+
+- **服务**：容器 `cortico-tts`（镜像基于 Ubuntu 22.04 + CUDA，`docker run` 手动起，`--restart unless-stopped`），跑 `llama-tts-server`，加载 `VoxCPM2-BaseLM-F16.gguf` 与 `VoxCPM2-Acoustic-F16.gguf`，监听 `127.0.0.1:8010`，模型目录只读挂到容器 `/models`。
+- **接口**：`POST /v1/audio/speech`（OpenAI 兼容形状）。`GET /health` 只报进程状态，**会假健康**——推理队列卡死时照样回 `ok`，所以本项目用 `probe_tts()` 实打实合成一句来判断。
+- **参考音色（必须）**：`companion/assets/whale-voice.wav` + 同名 `whale-voice.txt`（**逐字转写**，文本与音频不一致会让音色跑偏）。建议 24 kHz 单声道、10 秒以上清晰人声。这两个文件不进仓库（见 `.gitignore`）。
+- **配置**：`config/services.json` → `capabilities.tts.params.url`（默认 `http://127.0.0.1:8010`）与 `params.voice`（参考文件名）。**换声音＝换 wav/txt**，不用改代码；缺参考音色时 `synth_tts()` 直接失败，`probe_tts()` 会报 `音色参考缺失：<路径>`。
+- **起服务**：本仓不提供这个推理容器的镜像和权重，需要自备 CUDA 环境 + GGUF 模型，或换成任何兼容 `/v1/audio/speech` 的 VoxCPM2 服务。起好后自检：
+
+```bash
+python -c "import sys; sys.path.insert(0,'companion'); import body; print(body.probe_tts())"
+```
+
+- **微软声音（`edge_tts`）**：配置里只有占位项，代码未实现合成与探活，不能当免部署兜底。要用微软语音需要另写一个 TTS 后端（或先在本机装好 SAPI/Edge 服务再对接）。
+
 ## 前提：灵枢大脑
 
 记忆功能依赖 [灵枢](https://github.com/FuRongJun-1999/dsh-memory) 认知图。
@@ -208,7 +224,8 @@ config/
 - 本仓 LICENSE 文件提供 MIT 许可文本。
 - `docs/demo.png` 当前不存在，README 不放空白占位截图；待有授权资产和实机画面后再补。
 - `pet/renderer/index.html` 与 `app.js` 是旧单窗口遗留文件，现有 Electron 主进程只加载 `model.html` 与 `control.html`；目前保留文件但不参与启动。
-- `config/services.json` 中 provider 条目是注册表/界面配置，不代表后端实现。当前 `companion/body.py` 只实现 VoxCPM2 HTTP TTS；`edge_tts` 虽列在选项里但标为“规划中”，合成/探活尚未实现，不可视作免部署兜底。`vision`、`image`、`control` 也只有部分探测/配置逻辑，没有完整执行链；面板的探测成功不等于该能力已接通。
+- `config/services.json` 中 provider 条目是注册表/界面配置，不代表后端实现。当前 `companion/body.py` 只实现 VoxCPM2 HTTP TTS；`edge_tts` 虽列在选项里但标为“规划中”，合成/探活尚未实现，不可视作免部署兜底。
+- VoxCPM2 是**音色克隆**合成，必须有参考音色：把 `whale-voice.wav` 和与它逐字对应的 `whale-voice.txt` 放进 `companion/assets/`（该目录已在 `.gitignore` 里，音色属个人数据不进仓库）。缺这两个文件时合成会失败，`probe_tts()` 会直接报出缺哪个路径。`vision`、`image`、`control` 也只有部分探测/配置逻辑，没有完整执行链；面板的探测成功不等于该能力已接通。
 - Live2D 运行库、Cubism Core 和模型遵从各自许可，本仓不附带也不自动下载。
 
 ## 许可
