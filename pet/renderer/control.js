@@ -10,6 +10,8 @@
 //   - 配置转发依赖 preload 暴露的 relay
 
 const API = 'http://127.0.0.1:8791'
+// 变更类端点要求这个头：跨域带自定义头会触发预检，主进程不回应预检 ⇒ 浏览器自动拦
+const HDR = { 'X-Body-Action': '1' }
 
 const gear = document.getElementById('gear')
 const panel = document.getElementById('panel')
@@ -20,7 +22,7 @@ const SIZE_OPEN = { w: 292, h: 588 }   // 加了四个主功能入口后需要�
 
 async function resizeCtrl(open) {
   const s = open ? SIZE_OPEN : SIZE_CLOSED
-  try { await fetch(API + '/ctrlsize?w=' + s.w + '&h=' + s.h, { cache: 'no-store' }) } catch {}
+  try { await fetch(API + '/ctrlsize?w=' + s.w + '&h=' + s.h, { cache: 'no-store', headers: HDR }) } catch {}
 }
 
 // 齿轮：手动拖动移动控制窗口；未拖动则视为点击
@@ -59,7 +61,7 @@ function relay(kind, data) {
 
 async function api(path) {
   try {
-    const r = await fetch(API + path, { cache: 'no-store' })
+    const r = await fetch(API + path, { cache: 'no-store', headers: HDR })
     return await r.json()
   } catch { return null }
 }
@@ -154,7 +156,7 @@ for (const [id, name] of [['btnFull','全身'], ['btnBust','上半身'], ['btnCl
 // ── 主功能入口 ──
 const OPEN = (path, params) => {
   const q = params ? '?' + new URLSearchParams(params) : ''
-  fetch('http://127.0.0.1:8791' + path + q).catch(() => {})
+  fetch(API + path + q, { headers: HDR }).catch(() => {})
 }
 
 // 聊天：打开对话页面（看 + 发）
@@ -171,7 +173,7 @@ if (btnVoice) btnVoice.addEventListener('click', async () => {
   voiceOn = !voiceOn
   btnVoice.classList.toggle('on', voiceOn)
   try {
-    const r = await fetch('http://127.0.0.1:8791/voice?on=' + (voiceOn ? 1 : 0))
+    const r = await fetch(API + '/voice?on=' + (voiceOn ? 1 : 0), { headers: HDR })
     const d = await r.json()
     if (!d.ok) {
       voiceOn = false

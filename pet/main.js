@@ -31,6 +31,61 @@ function log(...args) {
 const BOUNDS_MODEL = path.join(__dirname, '_bounds_model.json')
 const BOUNDS_CTRL = path.join(__dirname, '_bounds_ctrl.json')
 
+// 偏好状态单独一个文件，和 _bounds_*.json 分开：
+// 那个是窗口几何（几何丢了只是位置不对），这个是用户调过的缩放/构图/帧率。
+const STATE_PATH = path.join(__dirname, '_pet_state.json')
+const bodyStore = require('./body/adapters/store.js').createFileStore(STATE_PATH, {
+  debounceMs: 1200,
+  onError: (m) => log('[state]', m),
+})
+const stateCodec = require('./body/core/state.js')
+
+// ── 静态服务：让页面与 Live2D 资源同源 ──
+// 原来 model.html 用 file:// 加载，纹理来自 http://127.0.0.1:8770，属跨源。
+// 跨源纹理进 WebGL 会污染画布，所以只能 webSecurity:false，等于关掉整个渲染进程的同源策略。
+// 现在页面本身也走 http，和纹理同一个源，webSecurity 才能开。
+// 起不来就回退 file://（此时 webSecurity 必须保持 false，否则模型加载不出来）。
+const { createStaticServer } = require('./static-server.js')
+let PAGE_BASE = ''
+let staticSrv = null
+
+function resolveAssetDir() {
+  if (process.env.PET_ASSET_DIR) return process.env.PET_ASSET_DIR
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.local.json'), 'utf8'))
+    if (cfg && cfg.assetDir) return cfg.assetDir
+  } catch {}
+  return path.join(__dirname, 'assets', 'live2d')
+}
+
+async function startStatic() {
+  const assetDir = resolveAssetDir()
+  if (!fs.existsSync(assetDir)) {
+    log('[static] 资源目录不存在，回退 file://:', assetDir)
+    return
+  }
+  staticSrv = createStaticServer({
+    log,
+    mounts: [
+      { prefix: '/pet', root: __dirname },   // renderer + body
+      { prefix: '/', root: assetDir },       // lib + model
+    ],
+  })
+  try {
+    const info = await staticSrv.start([8770, 8776, 8777, 8778])
+    PAGE_BASE = info.base
+    log('[static] 同源页面:', PAGE_BASE, ' 资源根:', assetDir)
+  } catch (e) {
+    log('[static] 起不来，回退 file://:', e.message)
+    staticSrv = null
+  }
+}
+
+function loadPage(win, rel, file) {
+  if (PAGE_BASE) win.loadURL(PAGE_BASE + rel)
+  else win.loadFile(path.join(__dirname, file))
+}
+
 function loadBounds(file, fallback) {
   try {
     const b = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -81,10 +136,11 @@ function createModelWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      webSecurity: false,
+      // 走 http 同源时才能开；file:// 回退时必须关，否则跨源纹理加载不出来
+      webSecurity: !!PAGE_BASE,
     },
   })
-  modelWin.loadFile(path.join(__dirname, 'renderer', 'model.html'))
+  loadPage(modelWin, '/pet/renderer/model.html', path.join('renderer', 'model.html'))
 
   modelWin.on('moved', () => saveBounds(BOUNDS_MODEL, modelWin))
   modelWin.webContents.on('console-message', (event, ...rest) => {
@@ -114,10 +170,11 @@ function createControlWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      webSecurity: false,
+      // 走 http 同源时才能开；file:// 回退时必须关，否则跨源纹理加载不出来
+      webSecurity: !!PAGE_BASE,
     },
   })
-  ctrlWin.loadFile(path.join(__dirname, 'renderer', 'control.html'))
+  loadPage(ctrlWin, '/pet/renderer/control.html', path.join('renderer', 'control.html'))
 
   ctrlWin.on('moved', () => saveBounds(BOUNDS_CTRL, ctrlWin))
   ctrlWin.on('resized', () => saveBounds(BOUNDS_CTRL, ctrlWin))
@@ -139,11 +196,31 @@ function createControlWindow() {
 // ── 控制端点（控制窗口用；也便于外部脚本）──
 function startControlServer() {
   const http = require('node:http')
+
+  // ── 安全边界 ──
+  // 原实现是 ACAO: '*' + 无 Origin 校验，任何网页都能 fetch 这个口去移窗口/隐藏/开链接。
+  // 现在两道闸：
+  //   ① Origin 必须是 file:// (null) 或本机回环，其余一律拒
+  //   ② 变更类端点必须带 X-Body-Action: 1 —— 跨域带自定义头会触发预检，
+  //      我们不回应预检，浏览器侧就会拦住，请求到不了这里
+  const guard = require('./body/core/guard.js')
+  const MUTATING = new Set(guard.MUTATING)
+  const originOk = (req) => guard.originOk(req.headers.origin)
+  const mutationOk = (req) => guard.mutationOk(req.headers)
+
   const srv = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1')
-    const json = (o) => {
-      res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' })
+    const json = (o, code = 200) => {
+      const headers = { 'content-type': 'application/json' }
+      // 只回显通过校验的来源，不再通配
+      const o0 = req.headers.origin
+      if (o0 && originOk(req)) headers['access-control-allow-origin'] = o0
+      res.writeHead(code, headers)
       res.end(JSON.stringify(o))
+    }
+    if (MUTATING.has(url.pathname) && !mutationOk(req)) {
+      log('[http] 拒绝未授权变更:', url.pathname, 'origin=', req.headers.origin || '(none)')
+      return json({ ok: false, error: 'forbidden' }, 403)
     }
       if (url.pathname === '/voice') {
         // 语音对话开关。ASR 尚未接通时明确拒绝，不假装成功。
@@ -206,6 +283,23 @@ function startControlServer() {
       modelWin.setBounds(nb)
       saveBounds(BOUNDS_MODEL, modelWin)
       return json({ ok: true, bounds: modelWin.getBounds() })
+    }
+    if (url.pathname === '/cfg' && modelWin) {
+      // 转发一组显示配置给模型窗口（缩放/构图/帧率/表情开关）。
+      // 只透传认得出来的数值字段，别把任意东西塞进渲染进程。
+      // 用 state.pickCfg 而不是就地 Number()：缺省参数 Number(null) 会变 0，
+      // 那样没传 viewY/fps 时会被写成 0（构图贴底、帧率无限制）
+      const cfg = stateCodec.pickCfg({
+        zoom: url.searchParams.get('zoom'),
+        viewY: url.searchParams.get('viewY'),
+        fps: url.searchParams.get('fps'),
+        blink: url.searchParams.get('blink'),
+        idle: url.searchParams.get('idle'),
+      })
+      if (!Object.keys(cfg).length) return json({ ok: false, error: '没有可识别的字段' })
+      modelWin.webContents.send('relay', { kind: 'cfg', data: cfg })
+      log('[http] cfg ->', JSON.stringify(cfg))
+      return json({ ok: true, cfg })
     }
     if (url.pathname === '/edit') {
       const on = url.searchParams.get('on') === '1'
@@ -300,13 +394,29 @@ ipcMain.handle('pet:lists', (_e, data) => {
   return true
 })
 
+// 状态落盘：渲染进程把 cfg（和可选的 body 快照）交上来，主进程负责校验 + 原子写
+ipcMain.handle('pet:saveState', (_e, payload) => {
+  const p = payload || {}
+  return bodyStore.save(stateCodec.encode(p.cfg, p.body))
+})
+
+// 读回来。解码失败不抛：降级成默认值并把原因带回去，渲染进程照常启动
+ipcMain.handle('pet:loadState', () => {
+  const raw = bodyStore.load()
+  const decoded = stateCodec.decode(raw)
+  if (!decoded.ok) log('[state] 加载降级:', decoded.reason)
+  return decoded
+})
+
 ipcMain.handle('pet:getState', () => ({
   model: modelWin ? modelWin.getBounds() : null,
   ctrl: ctrlWin ? ctrlWin.getBounds() : null,
   passthrough: modelWin ? !!modelWin.__passthrough : false,
 }))
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // 先起静态服务再建窗口：窗口创建时要用 PAGE_BASE 决定走 http 还是 file://
+  await startStatic()
   createModelWindow()
   createControlWindow()
 
@@ -331,4 +441,10 @@ app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
-app.on('will-quit', () => globalShortcut.unregisterAll())
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
+  // 退出前把防抖队列里没落盘的写掉，否则最后一次调整会丢
+  const flushed = bodyStore.flush()
+  log('[state] 退出落盘:', flushed ? 'ok' : '失败', bodyStore.stats().lastError || '')
+  if (staticSrv) staticSrv.close().catch(() => {})
+})
