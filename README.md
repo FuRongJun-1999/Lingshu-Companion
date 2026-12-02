@@ -5,7 +5,8 @@
 不是那种"每次对话都从零开始"的聊天机器人——她说过的每一句话都写进长期记忆，
 下次见到你时，她还记得上次聊到哪儿。
 
-![demo](docs/demo.png)
+> 截图待补：docs/demo.png 尚未生成。桌宠本体是 Electron + Live2D，
+> 需要启动后截一张，不放占位图。
 
 ## 她能做什么
 
@@ -74,6 +75,12 @@ copy config.local.example.json config.local.json
 | `bilibili.sessdata` | B 站登录态（F12 → Application → Cookies） |
 | `llm.api_key` | 或写进 `config/secrets.json` |
 
+桌宠另外读一份自己的配置 `pet/config.local.json`（同样在 `.gitignore` 里）：
+
+| 字段 | 说明 |
+|---|---|
+| `assetDir` | Live2D 资源目录（含 `lib/` 与 `model/`）。不填则取 `pet/assets/live2d`，也可用环境变量 `PET_ASSET_DIR` |
+
 **`config.local.json` 和 `config/secrets.json` 已在 `.gitignore` 里，不会被提交。**
 
 ### 3. 启动
@@ -93,7 +100,28 @@ python companion/start_all.py
 | 8792 | 对话记录 + 输入框 |
 | 8793 | 服务配置 |
 | 8795 | 模型控制（23 表情 / 30 姿态） |
-| 8770 | 模型资源 |
+| 8770 | 桌宠静态服务（页面 + 模型资源，主进程内置） |
+
+### 桌宠为什么自己起静态服务
+
+桌宠页面原来用 `file://` 加载，模型纹理却来自 `http://127.0.0.1:8770`，属**跨源**。
+跨源纹理进 WebGL 会污染画布，所以只能关掉 `webSecurity`——等于关掉渲染进程的同源策略。
+
+现在主进程内置一个静态服务，把页面和资源放在同一个源下：
+
+```
+/pet/*  →  pet/（renderer + body）
+/*      →  资源目录（lib + model）
+```
+
+页面 origin 和纹理 origin 一致，`webSecurity: true` 才成立。服务起不来会回退 `file://`（此时
+webSecurity 保持 false），不会白屏。
+
+**所以桌宠可以单独跑，不需要先起 `serve.py`：**
+
+```bash
+cd pet && npm install && npm start
+```
 
 ## 结构
 

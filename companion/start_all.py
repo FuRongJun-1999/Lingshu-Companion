@@ -4,7 +4,7 @@
 # 功能名：直播系统一键启动
 # 生效条件：Windows；desktop_pet 与 lingshu_companion 目录就位
 # 子功能：
-#   - 按依赖顺序启动：桥 8789 → 模型服务 8770 → 桌宠 → 对话页面 8792 → 直播主循环
+#   - 按依赖顺序启动：桥 8789 → 桌宠（自带 8770/8791）→ 对话页面 8792 → 直播主循环
 #   - 启动前检查端口，已在跑就跳过（可反复执行）
 #   - 用 CREATE_NEW_CONSOLE 让进程独立于当前终端，关掉窗口也不影响
 # 执行：python start_all.py   或双击 启动桌宠.bat
@@ -16,13 +16,32 @@
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-PET = Path(r"D:\2_ai\desktop_pet")
-APP = Path(r"D:\2_ai\lingshu_companion")
-ELECTRON = Path(r"D:\2_ai\_ext\airi\node_modules\.pnpm\electron@43.8.4_supports-color@10.2.2\node_modules\electron\dist\electron.exe")
+APP = Path(__file__).resolve().parent
+REPO = APP.parent
+PET = Path(os.environ.get("COMPANION_PET_DIR") or (REPO / "pet"))
+BRIDGE_DIR = Path(os.environ.get("COMPANION_BRIDGE_DIR") or (REPO / "bridge"))
+
+
+def _find_electron() -> Path | None:
+    env = os.environ.get("ELECTRON_BIN")
+    if env and Path(env).exists():
+        return Path(env)
+    exe = "electron.exe" if sys.platform == "win32" else "electron"
+    cmd = "electron.cmd" if sys.platform == "win32" else "electron"
+    for cand in (
+        PET / "node_modules" / "electron" / "dist" / exe,
+        PET / "node_modules" / ".bin" / cmd,
+    ):
+        if cand.exists():
+            return cand
+    found = shutil.which("electron")
+    return Path(found) if found else None
 
 PORTS = {8789: "桥", 8770: "模型服务", 8792: "对话页面", 8791: "桌宠控制",
          8793: "服务配置", 8795: "模型控制", 8010: "TTS"}
@@ -75,29 +94,31 @@ def main() -> int:
 
     if listening(8789):
         print("  - 桥 8789 已在跑，跳过")
+    elif (BRIDGE_DIR / "bridge-server.mjs").exists():
+        spawn(["node", "bridge-server.mjs"], BRIDGE_DIR, "桥 8789")
     else:
-        spawn(["node", "bridge-server.mjs"],
-              Path(r"D:\2_ai\_ext\airi\packages\plugin-airi-bridge"), "桥 8789")
+        print(f"  ✗ 找不到桥服务 {BRIDGE_DIR / 'bridge-server.mjs'}（可设置 COMPANION_BRIDGE_DIR）")
 
+    # 8770 由桌宠主进程自己起（pet/static-server.js）：页面和模型纹理必须同源，
+    # 否则 webSecurity 只能关掉。这里不再单独拉 serve.py，避免两边抢端口。
     if listening(8770):
-        print("  - 模型服务 8770 已在跑，跳过")
-    else:
-        spawn([sys.executable, "serve.py"], PET, "模型服务 8770")
+        print("  - 8770 已被占用：要么桌宠已在跑，要么有别的静态服务。桌宠会自行挑下一个空闲端口")
 
-    # 等模型服务起来，桌宠才能加载
+    # 桌宠起来后 8770/8791 才算就绪，等它一会儿
     import time
-    for _ in range(20):
-        if listening(8770):
+    for _ in range(40):
+        if listening(8791):
             break
         time.sleep(0.3)
 
     if listening(8791):
         print("  - 桌宠已在跑，跳过")
     else:
-        if ELECTRON.exists():
-            spawn([str(ELECTRON), "."], PET, "桌宠")
+        electron = _find_electron()
+        if electron:
+            spawn([str(electron), "."], PET, "桌宠")
         else:
-            print("  ✗ 找不到 electron.exe")
+            print("  ✗ 找不到 electron（请在 pet/ 执行 npm install，或设置 ELECTRON_BIN）")
 
     for _ in range(30):
         if listening(8791):

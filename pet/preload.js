@@ -7,6 +7,9 @@ contextBridge.exposeInMainWorld('pet', {
   reportLists: (data) => ipcRenderer.invoke('pet:lists', data),
   onLists: (cb) => ipcRenderer.on('lists', (_e, d) => cb(d)),
   getState: () => ipcRenderer.invoke('pet:getState'),
+  // 状态落盘：saveState 防抖写，loadState 带回 {ok, cfg, body?, reason?}
+  saveState: (payload) => ipcRenderer.invoke('pet:saveState', payload),
+  loadState: () => ipcRenderer.invoke('pet:loadState'),
   setClickThrough: (on) => ipcRenderer.invoke('pet:setClickThrough', on),
   // 控制窗口：按屏幕坐标增量移动自身
   moveCtrlBy: (dx, dy) => ipcRenderer.invoke('pet:moveCtrlBy', { dx, dy }),
