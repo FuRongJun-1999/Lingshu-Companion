@@ -486,17 +486,28 @@ def test_body_ref_b64_and_mouth_sync(tmp_path, monkeypatch):
     if b.last_wav and os.path.exists(b.last_wav):
         os.unlink(b.last_wav)
 
-    # 3. _push_mouth() 应跳过 delay < -0.05 的旧帧，但始终发送最后一帧
+    # 3. _push_mouth() 优先一次 POST /mouth-batch，整段包络交给前端按本地时钟消费
     b2 = B.Body(ref="")
-    sent: list[str] = []
+    sent: list[tuple[str, dict]] = []
     env = [(0.0, 0.2), (0.025, 0.4), (0.05, 0.6), (0.075, 0.8), (0.10, 0.1)]
-    fake_now = iter([100.08, 100.08, 100.08, 100.08, 100.50])
-    monkeypatch.setattr(B.time, "perf_counter", lambda: next(fake_now))
-    monkeypatch.setattr(B.time, "sleep", lambda s: None)
     monkeypatch.setattr(b2, "_post", lambda p, payload=None, timeout=1.5: (sent.append((p, payload)), True)[1])
 
     b2._push_mouth(env, 100.0)
-    assert sent == [("/mouth", {"value": 60}), ("/mouth", {"value": 80}), ("/mouth", {"value": 10})]
+    assert len(sent) == 1
+    assert sent[0][0] == "/mouth-batch"
+    assert sent[0][1] == {"points": [[0, 20], [25, 40], [50, 60], [75, 80], [100, 10]]}
+
+    # 3b. 桥不支持 /mouth-batch 时回退逐帧 /mouth：跳过落后 >50ms 的旧帧，但始终发尾帧
+    b3 = B.Body(ref="")
+    fallback: list[tuple[str, dict]] = []
+    fake_now = iter([100.08, 100.08, 100.08, 100.08, 100.50])
+    monkeypatch.setattr(B.time, "perf_counter", lambda: next(fake_now))
+    monkeypatch.setattr(B.time, "sleep", lambda s: None)
+    monkeypatch.setattr(b3, "_post", lambda p, payload=None, timeout=1.5: (fallback.append((p, payload)), p != "/mouth-batch")[1])
+
+    b3._push_mouth(env, 100.0)
+    assert fallback[0] == ("/mouth-batch", {"points": [[0, 20], [25, 40], [50, 60], [75, 80], [100, 10]]})
+    assert fallback[1:] == [("/mouth", {"value": 60}), ("/mouth", {"value": 80}), ("/mouth", {"value": 10})]
 
     # 4. 兼容直接传 wav 路径给 _push_mouth()
     wav_file = tmp_path / "sample.wav"
@@ -505,11 +516,13 @@ def test_body_ref_b64_and_mouth_sync(tmp_path, monkeypatch):
         w.setsampwidth(2)
         w.setframerate(8000)
         w.writeframes(b"\x00\x20" * 400)  # 50ms -> 2 frames
-    sent_wav: list[str] = []
+    sent_wav: list[tuple[str, dict]] = []
     monkeypatch.setattr(B.time, "perf_counter", lambda: 200.0)
     monkeypatch.setattr(b2, "_post", lambda p, payload=None, timeout=1.5: (sent_wav.append((p, payload)), True)[1])
     b2._push_mouth(str(wav_file), 200.0)
-    assert len(sent_wav) == 2
+    assert len(sent_wav) == 1
+    assert sent_wav[0][0] == "/mouth-batch"
+    assert len(sent_wav[0][1]["points"]) == 2  # 50ms / 25ms 帧长
 
 
 def test_lingshu_code_and_data_root_separation(tmp_path, monkeypatch):

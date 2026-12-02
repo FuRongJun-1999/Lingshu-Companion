@@ -173,6 +173,7 @@ async function boot() {
       origUpdate(dt, now)
       // 顺序由身体库保证：姿态 → 待机 → 口型
       try { body && body.tick() } catch {}
+      tickMouthPlan()
     }
     report('姿态注入已挂载(update 之后)')
   } catch (e) {
@@ -255,6 +256,8 @@ async function boot() {
 
   // 空闲降帧：失焦且 30 秒没交互就降到 8fps
   setInterval(() => {
+    // 口型包络还没放完就别降帧：降下去口型会明显粘滞。
+    if (mouthPlan) { setFps(FPS_ACTIVE); return }
     if (!document.hasFocus()) {
       const idle = performance.now() - lastAct
       setFps(idle > 30000 ? FPS_IDLE : FPS_BLUR)
@@ -327,6 +330,37 @@ function setMouth(v) {
   if (body) body.setMouth(v)
 }
 
+// ── 口型包络批次 ──
+// 说话前一次拿到整段包络，按本地时钟逐帧消费：不再每 25ms 发一次 HTTP。
+let mouthPlan = null
+
+function applyMouthPlan(points) {
+  const clean = []
+  for (const p of points) {
+    if (!Array.isArray(p) || p.length !== 2) continue
+    const t = Number(p[0])
+    const v = Number(p[1])
+    if (!Number.isFinite(t) || t < 0 || !Number.isFinite(v)) continue
+    clean.push([t, Math.max(0, Math.min(100, v))])
+  }
+  if (!clean.length) return false
+  mouthPlan = { start: performance.now(), idx: 0, points: clean }
+  mouthPlan.end = mouthPlan.start + clean[clean.length - 1][0]
+  lastAct = performance.now()
+  setFps(FPS_ACTIVE)
+  return true
+}
+
+function tickMouthPlan() {
+  if (!mouthPlan) return
+  const elapsed = performance.now() - mouthPlan.start
+  while (mouthPlan.idx < mouthPlan.points.length && mouthPlan.points[mouthPlan.idx][0] <= elapsed) {
+    setMouth(mouthPlan.points[mouthPlan.idx][1])
+    mouthPlan.idx++
+  }
+  if (mouthPlan.idx >= mouthPlan.points.length) mouthPlan = null
+}
+
 // ── 轮询桥 ──
 function schedulePoll(d) { setTimeout(pollOnce, d) }
 async function pollOnce() {
@@ -358,7 +392,14 @@ function openMouthStream() {
   try {
     const es = new EventSource(BRIDGE + '/mouth-stream')
     es.addEventListener('message', ev => {
-      const v = Number(ev.data)
+      const raw = String(ev.data == null ? '' : ev.data).trim()
+      if (raw.charAt(0) === '{') {
+        try {
+          const msg = JSON.parse(raw)
+          if (msg && Array.isArray(msg.plan) && applyMouthPlan(msg.plan)) return
+        } catch {}
+      }
+      const v = Number(raw)
       if (!Number.isFinite(v)) return
       if (v > 1) {
         lastAct = performance.now()

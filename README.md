@@ -94,7 +94,9 @@ copy pet/config.local.example.json pet/config.local.json
 
 默认 bridge 已包含在仓库，`python companion/start_all.py` 会尝试启动它并监听 `127.0.0.1:8789`；需要 Node.js 在 `PATH` 中。若选择外部兼容实现，可设置 `COMPANION_BRIDGE_DIR` 指向含 `bridge-server.mjs` 的目录。
 
-本地实现位于 `bridge/bridge-server.mjs`。Python 写入端使用 JSON `POST /set`、`/motion`、`/pose`、`/mouth`；模型页通过 `GET /cmds?since=<seq>` 按序消费命令，并通过 `GET /mouth-stream` SSE 接收口型数值。命令队列有 512 项上限；消费落后导致旧命令被裁剪时，响应包含 `gap: true` 和最早保留序号。外部 bridge 需兼容相同接口；仓库内契约由 HTTP/SSE 集成测试覆盖。
+本地实现位于 `bridge/bridge-server.mjs`。Python 写入端使用 JSON `POST /set`、`/motion`、`/pose`、`/mouth`、`/mouth-batch`；模型页通过 `GET /cmds?since=<seq>` 按序消费命令，并通过 `GET /mouth-stream` SSE 接收口型。
+
+口型默认走 `/mouth-batch`：一次把整段包络（`{points: [[毫秒偏移, 0-100], …]}`）推给前端，由前端按本地时钟逐帧消费，不再每 25ms 建一次短连接；桥不支持该端点时自动退回逐帧 `/mouth`。命令队列有 512 项上限；消费落后导致旧命令被裁剪时，响应包含 `gap: true` 和最早保留序号。外部 bridge 需兼容相同接口；仓库内契约由 HTTP/SSE 集成测试覆盖。
 
 ### 4. 启动
 
@@ -144,7 +146,7 @@ B 站直播流遇到连接中断会在本进程内按 1、2、4…秒退避重�
 
 「可用的括号标记」词表现由 `companion/marks.py` 中的映射动态列举，并由 `companion/test_marks.py` 检查每个公开词都能落到表情、姿态或动作映射。
 
-8792 的 ASR 入口按 `config/services.json` 当前服务配置读取模型、设备、语言和计算类型；ASR 未启用或所选 provider 尚不支持时返回明确错误，不会静默启动写死的模型。桌宠 8791 的语音开关目前仍是占位拒绝提示，需另行统一为转发到 8792 或共享本机 ASR 服务。
+8792 的 ASR 入口按 `config/services.json` 当前服务配置读取模型、设备、语言和计算类型；ASR 未启用或所选 provider 尚不支持时返回明确错误，不会静默启动写死的模型。桌宠 8791 的语音开关不再重复实现一份语音逻辑，而是由主进程转发到 8792 的同一入口；8792 不可达或 ASR 未配置时返回明确错误并回滚按钮状态。
 
 ### 桌宠静态服务与 Electron 安全边界
 

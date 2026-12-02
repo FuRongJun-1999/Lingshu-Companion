@@ -211,6 +211,33 @@ function startControlServer() {
   const originOk = (req) => !req.headers.origin || req.headers.origin === UI_ORIGIN
   const mutationOk = (req) => originOk(req) && guard.mutationOk(req.headers)
 
+  // 8792 侧的 ASR 入口：桌宠只做转发，不在 8791 复制一套语音实现。
+  function forwardVoice(done) {
+    const payload = Buffer.from('{}')
+    const upstream = http.request({
+      host: '127.0.0.1', port: 8792, path: '/api/voice', method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'content-length': payload.length,
+        origin: 'http://127.0.0.1:8792',
+      },
+      timeout: 120000,
+    }, (r) => {
+      const chunks = []
+      r.on('data', (c) => chunks.push(c))
+      r.on('end', () => {
+        let out = null
+        try { out = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch {}
+        if (!out || typeof out !== 'object') return done({ ok: false, voice: false, error: '8792 返回非 JSON' }, 502)
+        if (out.ok === false) return done({ ok: false, voice: false, error: out.error || '语音识别失败' })
+        return done({ ok: true, voice: true, text: typeof out.text === 'string' ? out.text : '' })
+      })
+    })
+    upstream.on('timeout', () => upstream.destroy(new Error('timeout')))
+    upstream.on('error', (e) => done({ ok: false, voice: false, error: '8792 不可达: ' + String(e.message).slice(0, 60) }, 502))
+    upstream.end(payload)
+  }
+
   const srv = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1')
     const json = (o, code = 200) => {
@@ -253,12 +280,11 @@ function startControlServer() {
       return json({ ok: false, error: 'forbidden' }, 403)
     }
       if (url.pathname === '/voice') {
-        // 语音对话开关。ASR 尚未接通时明确拒绝，不假装成功。
+        // 语音入口统一到 8792（viewer.py 按 providers.py 配置选模型/设备/语言）。
+        // 控制窗在桌宠静态源上，直连 8792 会被同源校验拒绝，所以由主进程代转一次。
         const on = url.searchParams.get('on') === '1'
-        if (on) {
-          return json({ ok: false, error: 'ASR 尚未接通，请到功能详情里配置语音识别' })
-        }
-        return json({ ok: true, voice: false })
+        if (!on) return json({ ok: true, voice: false })
+        return forwardVoice(json)
       }
     if (url.pathname === '/state') {
       return json({

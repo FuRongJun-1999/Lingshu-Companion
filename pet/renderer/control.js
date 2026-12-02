@@ -179,6 +179,8 @@ if (btnVoice) btnVoice.addEventListener('click', async () => {
       voiceOn = false
       btnVoice.classList.remove('on')
       hint('语音不可用：' + (d.error || '未配置语音识别'))
+    } else if (d.text) {
+      hint('已识别：' + d.text.slice(0, 24))
     } else {
       hint('语音对话已' + (voiceOn ? '开启' : '关闭'))
     }

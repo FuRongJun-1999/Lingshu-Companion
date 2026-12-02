@@ -3,7 +3,9 @@ import { URL, pathToFileURL } from 'node:url'
 
 const BODY_LIMIT = 64 * 1024
 const QUEUE_LIMIT = 512
-const MUTATING = new Set(['/set', '/pose', '/motion', '/mouth'])
+const MUTATING = new Set(['/set', '/pose', '/motion', '/mouth', '/mouth-batch'])
+const MOUTH_POINTS_LIMIT = 3000
+const MOUTH_POINT_HORIZON_MS = 600000
 
 function json(res, status, value) {
   const body = Buffer.from(JSON.stringify(value))
@@ -125,6 +127,28 @@ function createBridgeServer(options = {}) {
           clean[key] = n
         }
         return json(res, 200, { ok: true, command: enqueue({ kind: 'pose', params: clean, ms: Math.floor(ms) }) })
+      }
+      if (url.pathname === '/mouth-batch') {
+        const points = body.points
+        if (!Array.isArray(points) || points.length === 0 || points.length > MOUTH_POINTS_LIMIT) {
+          return json(res, 400, { ok: false, error: 'invalid mouth points' })
+        }
+        const clean = []
+        let lastT = -1
+        for (const point of points) {
+          if (!Array.isArray(point) || point.length !== 2) return json(res, 400, { ok: false, error: 'invalid mouth point' })
+          const t = Number(point[0])
+          const v = Number(point[1])
+          if (!Number.isFinite(t) || t < 0 || t > MOUTH_POINT_HORIZON_MS || t < lastT) return json(res, 400, { ok: false, error: 'invalid mouth time' })
+          if (!Number.isFinite(v) || v < 0 || v > 100) return json(res, 400, { ok: false, error: 'invalid mouth value' })
+          lastT = t
+          clean.push([Math.round(t), Math.round(v)])
+        }
+        const frame = 'data: ' + JSON.stringify({ plan: clean }) + '\n\n'
+        for (const client of mouthClients) {
+          try { client.write(frame) } catch { mouthClients.delete(client) }
+        }
+        return json(res, 200, { ok: true, points: clean.length })
       }
       if (url.pathname === '/mouth') {
         const value = Number(body.value)

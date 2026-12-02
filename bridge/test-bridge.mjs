@@ -70,7 +70,21 @@ try {
   assert.match(new TextDecoder().decode(event.value), /data: 37\n\n/)
   ac.abort()
 
-  console.log('全部通过: 27 项')
+  // 批次包络：一次 POST 下发整段口型，前端按本地时钟逐帧消费。
+  const ac2 = new AbortController()
+  const stream2 = await fetch(base + '/mouth-stream', { signal: ac2.signal, headers: { Origin: 'http://127.0.0.1:8770' } })
+  const reader2 = stream2.body.getReader()
+  await reader2.read()
+  assert.equal((await post('/mouth-batch', { points: [[0, 10], [40, 80], [120, 0]] })).status, 200)
+  const planFrame = new TextDecoder().decode((await reader2.read()).value)
+  assert.match(planFrame, /^data: /)
+  assert.deepEqual(JSON.parse(planFrame.replace('data: ', '').trim()).plan, [[0, 10], [40, 80], [120, 0]])
+  assert.equal((await post('/mouth-batch', { points: [] })).status, 400)
+  assert.equal((await post('/mouth-batch', { points: [[10, 5], [5, 6]] })).status, 400)
+  assert.equal((await post('/mouth-batch', { points: [[0, 101]] })).status, 400)
+  ac2.abort()
+
+  console.log('全部通过')
 } finally {
   await bridge.close()
 }
