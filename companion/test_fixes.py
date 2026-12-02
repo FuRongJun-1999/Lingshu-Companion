@@ -64,7 +64,7 @@ def test_config_server_preserves_key_ref(tmp_path, monkeypatch):
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/params",
             data=payload,
-            headers={"content-type": "application/json"},
+            headers={"content-type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
             assert json.loads(resp.read().decode("utf-8"))["ok"] is True
@@ -81,7 +81,7 @@ def test_config_server_preserves_key_ref(tmp_path, monkeypatch):
         req2 = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/secret",
             data=sec_payload,
-            headers={"content-type": "application/json"},
+            headers={"content-type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
         )
         with urllib.request.urlopen(req2, timeout=5) as resp2:
             assert json.loads(resp2.read().decode("utf-8"))["ok"] is True
@@ -184,7 +184,7 @@ def test_body_cleans_up_temp_wavs(tmp_path, monkeypatch):
     monkeypatch.setattr(B, "synth_tts", fake_synth)
     monkeypatch.setattr(B, "play_wav", lambda p: True)
     monkeypatch.setattr(b, "_push_mouth", lambda p, ts: None)
-    monkeypatch.setattr(b, "_get", lambda p, timeout=1.5: True)
+    monkeypatch.setattr(b, "_post", lambda p, payload=None, timeout=1.5: True)
 
     assert b.say("第一句") is True
     first_wav = b.last_wav
@@ -216,7 +216,7 @@ def test_bilibili_sc_uses_uid_as_actor_id():
     }).encode("utf-8")
     evs = list(dm._parse(payload))
     assert len(evs) == 1
-    assert evs[0].actor_id == "987654"
+    assert evs[0].actor_id == "bilibili:987654"
     assert evs[0].actor_name == "热心观众"
 
 
@@ -281,7 +281,7 @@ def test_no_syntax_warnings_on_compile():
 
 
 def test_model_server_error_json_and_param_validation(monkeypatch):
-    """model_server._get() 应输出合法 JSON；/api/pose-params 与 /api/mouth 应阻断参数注入。"""
+    """8795 变更接口要求同源 JSON POST，参数校验后才转发给 bridge。"""
     def boom(*a, **kw):
         raise RuntimeError('bad "quote" \\ path\nnext')
 
@@ -291,43 +291,75 @@ def test_model_server_error_json_and_param_validation(monkeypatch):
     parsed = json.loads(err_body)
     assert "bad \"quote\"" in parsed["error"]
 
-    forwarded: list[str] = []
-    monkeypatch.setattr(model_server, "_get", lambda url, timeout=3.0: (forwarded.append(url), '{"ok":true}')[1])
+    forwarded: list[tuple[str, dict]] = []
+    monkeypatch.setattr(model_server, "_post_json", lambda url, payload, timeout=3.0: (forwarded.append((url, payload)), '{"ok":true}')[1])
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), model_server.Handler)
     port = srv.server_address[1]
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
+    def post_json(path, payload, *, content_type="application/json", origin=None):
+        data = json.dumps(payload).encode("utf-8") if not isinstance(payload, bytes) else payload
+        headers = {"Content-Type": content_type}
+        if origin is not None: headers["Origin"] = origin
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, headers=headers, method="POST")
+        return urllib.request.urlopen(req, timeout=5)
     try:
-        # 正常请求应通过
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/pose-params?p=%7B%7D&ms=4500", timeout=5) as r:
-            assert r.status == 200
-        assert forwarded[-1].endswith("/pose?params=%7B%7D&ms=4500")
+        with post_json("/api/pose-params", {"params": {"ParamAngleX": 3}, "ms": 4500}) as response:
+            assert response.status == 200
+        assert forwarded[-1] == (model_server.BRIDGE + "/pose", {"params": {"ParamAngleX": 3.0}, "ms": 4500})
 
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/mouth?value=60", timeout=5) as r:
-            assert r.status == 200
-        assert forwarded[-1].endswith("/mouth?value=60")
+        with post_json("/api/mouth", {"value": 60}) as response:
+            assert response.status == 200
+        assert forwarded[-1] == (model_server.BRIDGE + "/mouth", {"value": 60})
 
-        # 越界数值应被钳位到 [0, 100]
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/mouth?value=150", timeout=5) as r:
-            assert r.status == 200
-        assert forwarded[-1].endswith("/mouth?value=100")
-
-        # 查询参数注入与非法值应返回 400 且不转发到桥
+        # 范围钳制并拒绝非法字段、类型和注入。
+        with post_json("/api/mouth", {"value": 150}) as response:
+            assert response.status == 200
+        assert forwarded[-1][1] == {"value": 100}
         before = len(forwarded)
-        for bad_path in (
-            "/api/pose-params?p=%7B%7D&ms=3000%26evil%3D1",
-            "/api/pose-params?p=%7B%7D&ms=nan",
-            "/api/mouth?value=50%26evil%3D1",
-            "/api/mouth?value=inf",
-        ):
+        for payload in ({"params": {"bad key": 1}, "ms": 200}, {"params": {"ParamAngleX": float("nan")}, "ms": 200}, {"params": {"ParamAngleX": 1}, "ms": "3000&evil=1"}):
             with pytest.raises(urllib.error.HTTPError) as exc:
-                urllib.request.urlopen(f"http://127.0.0.1:{port}{bad_path}", timeout=5)
-            try:
-                assert exc.value.code == 400
-            finally:
-                exc.value.close()
-        assert len(forwarded) == before
+                post_json("/api/pose-params", payload)
+            try: assert exc.value.code == 400
+            finally: exc.value.close()
+        for path, payload in (("/api/mouth", {"value": "inf"}), ("/api/expr", {"name": ""}), ("/api/pose-params", {"params": {}, "ms": 2} )):
+            if path == "/api/pose-params" and payload["params"] == {}: continue
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                post_json(path, payload, origin="https://evil.example")
+            try: assert exc.value.code == 403
+            finally: exc.value.close()
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            post_json("/api/mouth", {"value": 1}, content_type="text/plain")
+        try: assert exc.value.code == 415
+        finally: exc.value.close()
+        origin = f"http://127.0.0.1:{port}"
+        with post_json("/api/mouth", {"value": 1}, origin=origin) as response:
+            assert response.status == 200  # 服务自身精确同源放行
+        with post_json("/api/mouth", {"value": 2}, origin="http://127.0.0.1:8770") as response:
+            assert response.status == 200  # Electron 桌宠静态来源允许
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            post_json("/api/mouth", {"value": 3}, origin="http://127.0.0.1:8775")
+        try: assert exc.value.code == 403
+        finally: exc.value.close()
+        preflight = urllib.request.Request(f"http://127.0.0.1:{port}/api/mouth", method="OPTIONS", headers={"Origin": origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"})
+        with urllib.request.urlopen(preflight, timeout=5) as response:
+            assert response.status == 204
+            assert response.headers["access-control-allow-origin"] == origin
+            assert response.headers["access-control-allow-methods"] == "POST"
+        bad_preflight = urllib.request.Request(f"http://127.0.0.1:{port}/api/mouth", method="OPTIONS", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"})
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(bad_preflight, timeout=5)
+        try: assert exc.value.code == 403
+        finally: exc.value.close()
+        assert len(forwarded) == before + 2
+
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/mouth?value=60", timeout=5)
+        assert exc.value.code == 405
+        exc.value.close()
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/poses", timeout=5) as response:
+            assert response.status == 200
     finally:
         srv.shutdown()
         srv.server_close()
@@ -446,7 +478,7 @@ def test_body_ref_b64_and_mouth_sync(tmp_path, monkeypatch):
     monkeypatch.setattr(b, "_envelope", fake_envelope)
     monkeypatch.setattr(B, "play_wav", fake_play)
     monkeypatch.setattr(b, "_push_mouth", fake_push)
-    monkeypatch.setattr(b, "_get", lambda p, timeout=1.5: True)
+    monkeypatch.setattr(b, "_post", lambda p, payload=None, timeout=1.5: True)
 
     assert b.say("测试顺序") is True
     assert order.index("envelope") < order.index("play")
@@ -461,10 +493,10 @@ def test_body_ref_b64_and_mouth_sync(tmp_path, monkeypatch):
     fake_now = iter([100.08, 100.08, 100.08, 100.08, 100.50])
     monkeypatch.setattr(B.time, "perf_counter", lambda: next(fake_now))
     monkeypatch.setattr(B.time, "sleep", lambda s: None)
-    monkeypatch.setattr(b2, "_get", lambda p, timeout=1.5: (sent.append(p), True)[1])
+    monkeypatch.setattr(b2, "_post", lambda p, payload=None, timeout=1.5: (sent.append((p, payload)), True)[1])
 
     b2._push_mouth(env, 100.0)
-    assert sent == ["/mouth?value=60", "/mouth?value=80", "/mouth?value=10"]
+    assert sent == [("/mouth", {"value": 60}), ("/mouth", {"value": 80}), ("/mouth", {"value": 10})]
 
     # 4. 兼容直接传 wav 路径给 _push_mouth()
     wav_file = tmp_path / "sample.wav"
@@ -475,7 +507,7 @@ def test_body_ref_b64_and_mouth_sync(tmp_path, monkeypatch):
         w.writeframes(b"\x00\x20" * 400)  # 50ms -> 2 frames
     sent_wav: list[str] = []
     monkeypatch.setattr(B.time, "perf_counter", lambda: 200.0)
-    monkeypatch.setattr(b2, "_get", lambda p, timeout=1.5: (sent_wav.append(p), True)[1])
+    monkeypatch.setattr(b2, "_post", lambda p, payload=None, timeout=1.5: (sent_wav.append((p, payload)), True)[1])
     b2._push_mouth(str(wav_file), 200.0)
     assert len(sent_wav) == 2
 
@@ -699,12 +731,12 @@ def test_lingshu_recall_follows_dynamic_data_root_and_main_slice(tmp_path, monke
     root_b = tmp_path / "data_b"
     now = time.time()
 
-    def write_node(root: Path, nid: str, viewer: str, said: str, reply: str):
+    def write_node(root: Path, nid: str, viewer: str, said: str, reply: str, actor_id: str = ""):
         ctx = root / "contextual"
         ctx.mkdir(parents=True, exist_ok=True)
         txt = (
             "---\n"
-            f"condition_space: {json.dumps({'scene': 'livestream', 'viewer': viewer}, ensure_ascii=False)}\n"
+            f"condition_space: {json.dumps({'scene': 'livestream', 'viewer': viewer, **({'actor_id': actor_id} if actor_id else {})}, ensure_ascii=False)}\n"
             f"created_at: {now}\n"
             "importance: 0.5\n"
             'tags: ["live", "danmaku"]\n'
@@ -716,6 +748,9 @@ def test_lingshu_recall_follows_dynamic_data_root_and_main_slice(tmp_path, monke
 
     write_node(root_a, "live_20261122_100000_aaaa", "alice---1", "在A库问好", "A库回复")
     write_node(root_b, "live_20261122_100001_bbbb", "bob", "在B库问好", "B库回复")
+    write_node(root_b, "live_20261122_100002_cccc", "alice", "同名不同UID", "不能串台", actor_id="bilibili:200")
+    write_node(root_b, "live_20261122_100003_dddd", "old-alice", "老记录", "兼容名匹配")
+    write_node(root_b, "live_20261122_100004_eeee", "alice", "目标UID记录", "应精确命中", actor_id="bilibili:100")
 
     monkeypatch.setattr(lingshu, "LS", lingshu.LingshuMemory())
 
@@ -732,6 +767,14 @@ def test_lingshu_recall_follows_dynamic_data_root_and_main_slice(tmp_path, monke
     assert len(items_b) == 1
     assert items_b[0]["said"] == "在B库问好"
     assert lingshu.recall(viewer="alice---1") == []
+    # 稳定 ID 优先于同名 viewer；新记录与无 actor_id 的旧记录可兼容。
+    by_uid = lingshu.recall(viewer="alice", actor_id="bilibili:100")
+    assert len(by_uid) == 1
+    assert by_uid[0]["said"] == "目标UID记录"
+    assert by_uid[0]["actor_id"] == "bilibili:100"
+    assert lingshu.recall(viewer="alice", actor_id="bilibili:999") == []
+    # 不提供 actor_id 时才走旧数据昵称兼容路径。
+    assert len(lingshu.recall(viewer="old-alice")) == 1
 
     # 显式传入 root= 覆盖当前 LS.data_root
     items_explicit = lingshu.recall(viewer="alice---1", root=root_a)
@@ -744,3 +787,143 @@ def test_lingshu_recall_follows_dynamic_data_root_and_main_slice(tmp_path, monke
     assert "nid[-8:]" in src
     assert "nid[-8]" not in src
     assert "LS_ROOT.glob(" not in src
+
+
+def test_bilibili_heartbeat_continues_while_consumer_handles_yield(monkeypatch):
+    """消费 yield 的线程模拟阻塞处理，心跳必须在旁路线程继续发送。"""
+    import bilibili
+    import threading
+    import time
+    import queue
+
+    monkeypatch.setattr(bilibili, "HEARTBEAT_INTERVAL", 0.03)
+    sent = []
+    incoming = queue.Queue()
+    heartbeat_sent = threading.Event()
+    release_recv = threading.Event()
+
+    class FakeSocket:
+        def send(self, packet):
+            sent.append(packet)
+            if len(packet) >= bilibili.HEADER.size:
+                op = bilibili.HEADER.unpack_from(packet)[3]
+                if op == bilibili.OP_HEARTBEAT:
+                    heartbeat_sent.set()
+
+        def recv(self, timeout=None):
+            if not release_recv.is_set():
+                try:
+                    return incoming.get(timeout=timeout)
+                except queue.Empty:
+                    raise TimeoutError()
+            raise TimeoutError()
+
+    class FakeConnect:
+        def __init__(self, sock):
+            self.sock = sock
+        def __call__(self, *args, **kwargs):
+            return self
+        def __enter__(self):
+            return self.sock
+        def __exit__(self, *args):
+            release_recv.set()
+
+    sock = FakeSocket()
+    fake_connect = FakeConnect(sock)
+    monkeypatch.setitem(sys.modules, "websockets.sync.client", types.SimpleNamespace(connect=fake_connect))
+
+    dm = bilibili.BilibiliDanmaku(1)
+    dm.token = "test-token"
+    dm.room_id = 1
+    dm.self_uid = 1
+    dm.hosts = [{"host": "localhost", "wss_port": 443}]
+
+    def parse(_body):
+        yield bilibili.BiliEvent(kind="danmaku", text="block-main-loop")
+
+    monkeypatch.setattr(dm, "_parse", parse)
+    events = dm.events()
+    # 构造一条服务器弹幕包；next() 得到事件后会停在 yield，模拟主线程 handle()。
+    message = json.dumps({"cmd": "DANMU_MSG", "info": [[], "block-main-loop", [7, "test"]]}).encode("utf-8")
+    incoming.put(bilibili._pack(bilibili.OP_MESSAGE, message))
+    assert next(events).text == "block-main-loop"
+    # 模拟调用者的 handle() 阻塞 120ms；独立心跳应至少发一次。
+    time.sleep(0.12)
+    assert heartbeat_sent.is_set()
+    assert any(bilibili.HEADER.unpack_from(p)[3] == bilibili.OP_AUTH for p in sent)
+    assert any(bilibili.HEADER.unpack_from(p)[3] == bilibili.OP_HEARTBEAT for p in sent)
+    dm.stop()
+    events.close()
+
+
+def test_bilibili_events_reconnects_after_disconnect(monkeypatch):
+    import bilibili
+    dm = bilibili.BilibiliDanmaku(1)
+    attempts = []
+
+    def events_once():
+        attempts.append(len(attempts) + 1)
+        if len(attempts) == 1:
+            raise OSError("socket reset")
+        dm.stop()
+        yield bilibili.BiliEvent(kind="danmaku", text="after reconnect")
+
+    monkeypatch.setattr(dm, "_events_once", events_once)
+    out = list(dm.events(min_backoff=0, max_backoff=0))
+    assert len(attempts) == 2
+    assert [e.text for e in out] == ["after reconnect"]
+
+
+def test_bilibili_auth_rejection_forces_token_refresh(monkeypatch):
+    import bilibili
+    dm = bilibili.BilibiliDanmaku(1)
+    dm.token = "expired"
+    dm.hosts = [{"host": "old", "wss_port": 443}]
+    calls = []
+
+    def events_once():
+        raise bilibili.BiliAuthError("token expired")
+        yield  # pragma: no cover - make this a generator
+
+    def refresh(*, force_refresh=False):
+        calls.append(force_refresh)
+        dm.stop()
+        return 1
+
+    monkeypatch.setattr(dm, "_events_once", events_once)
+    monkeypatch.setattr(dm, "bootstrap", refresh)
+    assert list(dm.events(min_backoff=0, max_backoff=0)) == []
+    assert calls == [True]
+    assert dm._stop.is_set()
+
+
+def test_viewer_voice_uses_configured_asr_provider(monkeypatch):
+    import viewer
+    import providers
+    captured = []
+
+    class FakeVoice:
+        def __init__(self, **kwargs):
+            captured.append(kwargs)
+
+    monkeypatch.setattr(viewer, "_VOICE", None)
+    monkeypatch.setattr(providers.P, "get", lambda cap: {
+        "name": "faster_whisper", "kind": "local",
+        "params": {"model": "medium", "device": "cuda", "language": "zh",
+                    "compute_type": "float16", "input_device": 4},
+    })
+    monkeypatch.setitem(sys.modules, "asr", types.SimpleNamespace(VoiceInput=FakeVoice))
+    assert isinstance(viewer._voice(), FakeVoice)
+    assert captured == [{"model_size": "medium", "device": 4, "language": "zh",
+                        "compute_type": "float16", "whisper_device": "cuda"}]
+
+
+def test_viewer_voice_rejects_disabled_asr(monkeypatch):
+    import viewer
+    import providers
+    monkeypatch.setattr(viewer, "_VOICE", None)
+    monkeypatch.setattr(providers.P, "get", lambda cap: {
+        "name": "none", "kind": "none", "params": {},
+    })
+    with pytest.raises(RuntimeError, match="未启用"):
+        viewer._voice()

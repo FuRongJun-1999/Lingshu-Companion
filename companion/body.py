@@ -248,7 +248,7 @@ class Body:
             self._push_mouth(env, started[0])
         done.wait(timeout=60)
         # 说完立刻闭嘴
-        self._get('/mouth?value=0', timeout=0.5)
+        self._post('/mouth', {'value': 0}, timeout=0.5)
         return True
 
     def _envelope(self, wav_path: str, frame_ms: int = 25) -> list:
@@ -310,7 +310,7 @@ class Body:
                 continue
             if delay > 0:
                 time.sleep(delay)
-            self._get('/mouth?value=%d' % int(v * 100), timeout=0.3)
+            self._post('/mouth', {'value': int(v * 100)}, timeout=0.3)
 
     def health(self) -> dict:
         """真实探针（不是 /health）。连续失败时返回 degraded。"""
@@ -328,8 +328,6 @@ class Body:
         acts   : 姿态词，走 /pose（参数注入）
         """
         import json as _json
-        import urllib.parse as _up
-
         ok = False
         now = time.time()
         # 一条台词只对应一个情绪：取第一个，忽略其余，避免同一条里连续闪切
@@ -340,7 +338,7 @@ class Body:
                 picked = name
                 break
         if picked and picked != self._cur_expr and now >= self._expr_hold_until:
-            if self._get("/set?name=" + _up.quote(picked)):
+            if self._post('/set', {'name': picked}):
                 self._cur_expr = picked
                 self._expr_hold_until = now + self.expr_hold
                 ok = True
@@ -348,21 +346,25 @@ class Body:
             try:
                 g = mo.get("group", "Gesture") if isinstance(mo, dict) else "Gesture"
                 i = int(mo.get("index", 0)) if isinstance(mo, dict) else 0
-                if self._get(f"/motion?group={_up.quote(g)}&index={i}"):
+                if self._post('/motion', {'group': g, 'index': i}):
                     ok = True
             except Exception:
                 continue
 
         params = acts_to_params(acts or [])
         if params:
-            q = _up.quote(_json.dumps(params))
-            if self._get(f"/pose?params={q}&ms=2600"):
+            if self._post('/pose', {'params': params, 'ms': 2600}):
                 ok = True
         return ok
 
-    def _get(self, path: str, timeout: float = 1.5) -> bool:
+    def _post(self, path: str, payload: dict | None = None, timeout: float = 1.5) -> bool:
         try:
-            with urllib.request.urlopen(BRIDGE + path, timeout=timeout) as r:
+            body = json.dumps(payload or {}).encode('utf-8')
+            req = urllib.request.Request(
+                BRIDGE + path, data=body, method='POST',
+                headers={'content-type': 'application/json'},
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.status == 200
         except Exception:
             return False

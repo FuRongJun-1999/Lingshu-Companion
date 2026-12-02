@@ -38,13 +38,13 @@
           "note": "现有声音，别换"
         },
         "edge_tts": {
-          "label": "Edge TTS（微软，免费）",
+          "label": "Edge TTS（规划中）",
           "kind": "cloud",
           "params": {
             "voice": "zh-CN-XiaoyiNeural",
             "rate": "+0%"
           },
-          "note": "不占显存，音色偏播音腔"
+          "note": "仅配置占位；当前后端未实现 Edge TTS 合成与探活，不可作为可用兜底"
         }
       }
     },
@@ -88,23 +88,23 @@
           "params": {}
         },
         "qwen_vl": {
-          "label": "Qwen-VL（云端）",
+          "label": "Qwen-VL（规划中）",
           "kind": "cloud",
           "params": {
             "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
             "model": "qwen-vl-plus",
             "key_ref": "dashscope_api_key"
           },
-          "note": "中文场景强，按量计费"
+          "note": "规划中：provider 配置占位，当前没有 vision 推理调用链"
         },
         "minicpm_v": {
-          "label": "本地 MiniCPM-V",
+          "label": "本地 MiniCPM-V（规划中）",
           "kind": "local",
           "params": {
             "model": "openbmb/MiniCPM-V-2_6",
             "device": "cuda"
           },
-          "note": "吃 8G 显存，速度慢但免费"
+          "note": "规划中：provider 配置占位，当前没有 MiniCPM-V 推理调用链"
         }
       }
     },
@@ -118,16 +118,16 @@
           "params": {}
         },
         "comfyui": {
-          "label": "本地 ComfyUI",
+          "label": "本地 ComfyUI（规划中）",
           "kind": "local",
           "params": {
             "url": "http://127.0.0.1:8188",
             "workflow": "default"
           },
-          "note": "节点式，直播可实时出图"
+          "note": "规划中：provider 配置占位，当前没有 ComfyUI 图片生成调用链"
         },
         "dashscope_image": {
-          "label": "通义万相（云端）",
+          "label": "通义万相（规划中）",
           "kind": "cloud",
           "params": {
             "model": "wanx-v1",
@@ -146,14 +146,14 @@
           "params": {}
         },
         "pynput": {
-          "label": "本地 pynput",
+          "label": "本地 pynput（执行链规划中）",
           "kind": "local",
           "params": {
             "allow_keys": "WASD,SPACE,ESC",
             "allow_clicks": true,
             "max_actions_per_min": 20
           },
-          "note": "白名单模式，超频自动停"
+          "note": "规划中：仅有 pynput 探测，当前没有键鼠动作执行链"
         }
       }
     }

@@ -39,21 +39,21 @@ const bodyStore = require('./body/adapters/store.js').createFileStore(STATE_PATH
   onError: (m) => log('[state]', m),
 })
 const stateCodec = require('./body/core/state.js')
+const modelConfig = require('./model-config.js')
 
 // ── 静态服务：让页面与 Live2D 资源同源 ──
 // 原来 model.html 用 file:// 加载，纹理来自 http://127.0.0.1:8770，属跨源。
-// 跨源纹理进 WebGL 会污染画布，所以只能 webSecurity:false，等于关掉整个渲染进程的同源策略。
-// 现在页面本身也走 http，和纹理同一个源，webSecurity 才能开。
-// 起不来就回退 file://（此时 webSecurity 必须保持 false，否则模型加载不出来）。
+// 页面与模型资源必须由同源 loopback 静态服务提供；不再以关闭 webSecurity 的 file:// 兜底启动。
 const { createStaticServer } = require('./static-server.js')
 let PAGE_BASE = ''
+let UI_ORIGIN = ''
 let staticSrv = null
 
 function resolveAssetDir() {
-  if (process.env.PET_ASSET_DIR) return process.env.PET_ASSET_DIR
+  if (process.env.PET_ASSET_DIR) return path.resolve(__dirname, process.env.PET_ASSET_DIR)
   try {
     const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.local.json'), 'utf8'))
-    if (cfg && cfg.assetDir) return cfg.assetDir
+    if (cfg && cfg.assetDir) return path.resolve(__dirname, cfg.assetDir)
   } catch {}
   return path.join(__dirname, 'assets', 'live2d')
 }
@@ -61,8 +61,13 @@ function resolveAssetDir() {
 async function startStatic() {
   const assetDir = resolveAssetDir()
   if (!fs.existsSync(assetDir)) {
-    log('[static] 资源目录不存在，回退 file://:', assetDir)
-    return
+    throw new Error('Live2D 资源目录不存在，拒绝以 file:// 弱安全模式启动: ' + assetDir)
+  }
+  let localConfig = {}
+  try { localConfig = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.local.json'), 'utf8')) } catch {}
+  const checked = modelConfig.validateAssetLayout(assetDir, localConfig && localConfig.model, fs.existsSync)
+  if (!checked.ok) {
+    throw new Error('Live2D 资源缺失，启动已中止: ' + checked.missing.join(', '))
   }
   staticSrv = createStaticServer({
     log,
@@ -74,16 +79,20 @@ async function startStatic() {
   try {
     const info = await staticSrv.start([8770, 8776, 8777, 8778])
     PAGE_BASE = info.base
+    UI_ORIGIN = new URL(PAGE_BASE).origin
     log('[static] 同源页面:', PAGE_BASE, ' 资源根:', assetDir)
   } catch (e) {
-    log('[static] 起不来，回退 file://:', e.message)
+    if (staticSrv) {
+      try { await staticSrv.close() } catch {}
+    }
     staticSrv = null
+    throw new Error('同源静态服务启动失败，拒绝降低 Electron webSecurity: ' + e.message)
   }
 }
 
-function loadPage(win, rel, file) {
-  if (PAGE_BASE) win.loadURL(PAGE_BASE + rel)
-  else win.loadFile(path.join(__dirname, file))
+function loadPage(win, rel) {
+  if (!PAGE_BASE) throw new Error('安全静态服务尚未就绪，拒绝加载桌宠页面')
+  win.loadURL(PAGE_BASE + rel)
 }
 
 function loadBounds(file, fallback) {
@@ -136,11 +145,10 @@ function createModelWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      // 走 http 同源时才能开；file:// 回退时必须关，否则跨源纹理加载不出来
-      webSecurity: !!PAGE_BASE,
+      webSecurity: true,
     },
   })
-  loadPage(modelWin, '/pet/renderer/model.html', path.join('renderer', 'model.html'))
+  loadPage(modelWin, '/pet/renderer/model.html')
 
   modelWin.on('moved', () => saveBounds(BOUNDS_MODEL, modelWin))
   modelWin.webContents.on('console-message', (event, ...rest) => {
@@ -170,11 +178,10 @@ function createControlWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      // 走 http 同源时才能开；file:// 回退时必须关，否则跨源纹理加载不出来
-      webSecurity: !!PAGE_BASE,
+      webSecurity: true,
     },
   })
-  loadPage(ctrlWin, '/pet/renderer/control.html', path.join('renderer', 'control.html'))
+  loadPage(ctrlWin, '/pet/renderer/control.html')
 
   ctrlWin.on('moved', () => saveBounds(BOUNDS_CTRL, ctrlWin))
   ctrlWin.on('resized', () => saveBounds(BOUNDS_CTRL, ctrlWin))
@@ -197,26 +204,49 @@ function createControlWindow() {
 function startControlServer() {
   const http = require('node:http')
 
-  // ── 安全边界 ──
-  // 原实现是 ACAO: '*' + 无 Origin 校验，任何网页都能 fetch 这个口去移窗口/隐藏/开链接。
-  // 现在两道闸：
-  //   ① Origin 必须是 file:// (null) 或本机回环，其余一律拒
-  //   ② 变更类端点必须带 X-Body-Action: 1 —— 跨域带自定义头会触发预检，
-  //      我们不回应预检，浏览器侧就会拦住，请求到不了这里
+  // 8791 只授权桌宠自带静态页面；其它 loopback 站点不能借 CORS 控制窗口。
+  // 原生本机脚本可无 Origin 请求，但变更仍需显式 X-Body-Action。
   const guard = require('./body/core/guard.js')
   const MUTATING = new Set(guard.MUTATING)
-  const originOk = (req) => guard.originOk(req.headers.origin)
-  const mutationOk = (req) => guard.mutationOk(req.headers)
+  const originOk = (req) => !req.headers.origin || req.headers.origin === UI_ORIGIN
+  const mutationOk = (req) => originOk(req) && guard.mutationOk(req.headers)
 
   const srv = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1')
     const json = (o, code = 200) => {
       const headers = { 'content-type': 'application/json' }
-      // 只回显通过校验的来源，不再通配
+      // 只向桌宠自带 UI 回显精确来源，绝不接受任意 loopback Origin。
       const o0 = req.headers.origin
-      if (o0 && originOk(req)) headers['access-control-allow-origin'] = o0
+      if (o0 === UI_ORIGIN) {
+        headers['access-control-allow-origin'] = UI_ORIGIN
+        headers.vary = 'Origin'
+      }
       res.writeHead(code, headers)
       res.end(JSON.stringify(o))
+    }
+    if (req.method === 'OPTIONS') {
+      const requestedMethod = String(req.headers['access-control-request-method'] || '').toUpperCase()
+      const requestedHeaders = String(req.headers['access-control-request-headers'] || '')
+        .split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)
+      if (!guard.preflightOk(req.headers.origin, url.pathname, requestedMethod,
+                            requestedHeaders, UI_ORIGIN)) {
+        return json({ ok: false, error: 'preflight rejected' }, 403)
+      }
+      res.writeHead(204, {
+        'access-control-allow-origin': UI_ORIGIN,
+        'access-control-allow-methods': requestedMethod,
+        'access-control-allow-headers': 'X-Body-Action',
+        'access-control-max-age': '300',
+        'vary': 'Origin',
+      })
+      return res.end()
+    }
+    if (req.headers.origin && !originOk(req)) {
+      return json({ ok: false, error: 'origin rejected' }, 403)
+    }
+    if (MUTATING.has(url.pathname) && !guard.mutationMethodOk(req.method)) {
+      res.setHeader('allow', 'POST')
+      return json({ ok: false, error: 'POST required for mutations' }, 405)
     }
     if (MUTATING.has(url.pathname) && !mutationOk(req)) {
       log('[http] 拒绝未授权变更:', url.pathname, 'origin=', req.headers.origin || '(none)')
@@ -329,6 +359,7 @@ function startControlServer() {
     }
     res.writeHead(404); res.end('not found')
   })
+  srv.on('error', (e) => log('[http] control server error:', e.message))
   srv.listen(8791, '127.0.0.1', () => log('[http] control on 8791'))
 }
 
@@ -394,6 +425,16 @@ ipcMain.handle('pet:lists', (_e, data) => {
   return true
 })
 
+// 模型 profile 只允许读取本地文件并经过白名单规范化；页面不接收任意 URL。
+ipcMain.handle('pet:loadModelConfig', () => {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.local.json'), 'utf8'))
+    return modelConfig.normalizeModelConfig(raw && raw.model)
+  } catch {
+    return modelConfig.normalizeModelConfig(null)
+  }
+})
+
 // 状态落盘：渲染进程把 cfg（和可选的 body 快照）交上来，主进程负责校验 + 原子写
 ipcMain.handle('pet:saveState', (_e, payload) => {
   const p = payload || {}
@@ -415,7 +456,7 @@ ipcMain.handle('pet:getState', () => ({
 }))
 
 app.whenReady().then(async () => {
-  // 先起静态服务再建窗口：窗口创建时要用 PAGE_BASE 决定走 http 还是 file://
+  // 先起静态服务再建窗口：窗口创建时必须使用安全同源 http。
   await startStatic()
   createModelWindow()
   createControlWindow()
@@ -438,6 +479,9 @@ app.whenReady().then(async () => {
   log('register F9 ->', regF9 ? 'ok' : 'FAILED')
 
   startControlServer()
+}).catch((e) => {
+  log('[startup] 安全启动失败:', e && e.message ? e.message : String(e))
+  app.quit()
 })
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

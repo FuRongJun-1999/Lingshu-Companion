@@ -10,7 +10,8 @@
 //   - 配置来自控制窗口，通过 DOM 自定义事件 relay-cfg 传入
 
 const BRIDGE = 'http://127.0.0.1:8789'
-const MODEL_URL = 'http://127.0.0.1:8770/model/大肥鱼.model3.json'
+let MODEL_URL = '/model/大肥鱼.model3.json'
+let HIDDEN_PARTS = ['Part46']
 
 let model = null
 let body = null      // 身体库实例（待机/姿态/口型）
@@ -64,7 +65,10 @@ function applyTransform() {
   model.y = bottomY * (1 - CFG.viewY)
 }
 
-function applyFps() { try { app.ticker.maxFPS = Number(CFG.fps) || 0 } catch {} }
+function applyFps() {
+  // 初始化阶段先应用恢复的配置；后续自适应策略通过 setFps 做上限约束。
+  try { app.ticker.maxFPS = Math.max(0, Number(CFG.fps) || 0) } catch {}
+}
 
 function applyBlink() {
   if (!model) return
@@ -93,14 +97,20 @@ async function boot() {
   view.style.pointerEvents = 'none'
   document.getElementById('stage').appendChild(view)
 
-  report('请求模型')
+  const profile = window.pet && window.pet.loadModelConfig
+    ? await window.pet.loadModelConfig() : null
+  const modelPath = profile && profile.modelPath ? profile.modelPath : 'model/大肥鱼.model3.json'
+  HIDDEN_PARTS = profile && Array.isArray(profile.hiddenParts) ? profile.hiddenParts : ['Part46']
+  MODEL_URL = new URL('/' + modelPath, window.location.origin).href
+
+  report('请求模型 ' + modelPath)
   model = await PIXI.live2d.Live2DModel.from(MODEL_URL, { autoInteract: false })
   app.stage.addChild(model)
 
-  // 模型自带冗余部件：Part10 与 Part46 同名「鼻子」，Part46 渲染成黑块
-  try {
-    model.internalModel.coreModel.setPartOpacityById('Part46', 0)
-  } catch {}
+  // 模型专属隐藏部件来自本地 model profile；无效 ID 在不同模型上会安全忽略。
+  for (const partId of HIDDEN_PARTS) {
+    try { model.internalModel.coreModel.setPartOpacityById(partId, 0) } catch {}
+  }
 
   // 先把上次的偏好读回来，再套用——顺序反了会让首帧用默认构图闪一下
   await restoreState()
@@ -217,13 +227,17 @@ async function boot() {
   function setFps(n) {
     // 不能只比较 curFps：ticker.maxFPS 可能被外部改过（调试/CFG 重设），
     // 那样 curFps 相同就永远修不回来。两边都对齐才算无事可做。
-    if (curFps === n) {
-      try { if (app.ticker.maxFPS !== n) app.ticker.maxFPS = n } catch {}
+    const configured = Math.max(0, Number(CFG.fps) || 0)
+    const effective = configured === 0
+      ? (n === FPS_ACTIVE ? 0 : n)
+      : (n <= 0 ? configured : Math.min(n, configured))
+    if (curFps === effective) {
+      try { if (app.ticker.maxFPS !== effective) app.ticker.maxFPS = effective } catch {}
       return
     }
-    curFps = n
-    try { app.ticker.maxFPS = n } catch {}
-    report('fps ' + n)
+    curFps = effective
+    try { app.ticker.maxFPS = effective } catch {}
+    report('fps ' + effective)
   }
   // 暴露给调试与外部验证（也是真实使用中降帧策略的唯一入口）
   window.__fps = { set: setFps, get: () => ({ cur: curFps, max: app.ticker.maxFPS, started: app.ticker.started }) }
@@ -317,15 +331,20 @@ function setMouth(v) {
 function schedulePoll(d) { setTimeout(pollOnce, d) }
 async function pollOnce() {
   try {
-    const res = await fetch(BRIDGE + '/cmd', { cache: 'no-store' })
+    const res = await fetch(BRIDGE + '/cmds?since=' + lastSeq, { cache: 'no-store' })
     failures = 0
     if (!res.ok) return schedulePoll(BACKOFF[0])
-    const cmd = await res.json()
-    if (cmd && cmd.seq !== lastSeq) {
+    const batch = await res.json()
+    if (batch && batch.gap) {
+      report('bridge command gap after seq ' + lastSeq + '; oldest=' + batch.oldest)
+      if (Number.isSafeInteger(batch.oldest) && batch.oldest > 0) lastSeq = batch.oldest - 1
+    }
+    for (const cmd of (batch && Array.isArray(batch.commands) ? batch.commands : [])) {
+      if (!cmd || !Number.isSafeInteger(cmd.seq) || cmd.seq <= lastSeq) continue
       lastSeq = cmd.seq
       if (cmd.kind === 'motion') playMotion(cmd.group || 'Gesture', cmd.index || 0)
       else if (cmd.kind === 'pose' && cmd.params) applyPose(cmd.params, cmd.ms)
-      else if (typeof cmd.name === 'string' && cmd.name) setExpression(cmd.name)
+      else if ((cmd.kind === 'expression' || !cmd.kind) && typeof cmd.name === 'string' && cmd.name) setExpression(cmd.name)
     }
     schedulePoll(BACKOFF[0])
   } catch {
@@ -339,7 +358,13 @@ function openMouthStream() {
   try {
     const es = new EventSource(BRIDGE + '/mouth-stream')
     es.addEventListener('message', ev => {
-      const v = Number(ev.data); if (Number.isFinite(v)) setMouth(v)
+      const v = Number(ev.data)
+      if (!Number.isFinite(v)) return
+      if (v > 1) {
+        lastAct = performance.now()
+        setFps(FPS_ACTIVE)
+      }
+      setMouth(v)
     })
     es.addEventListener('error', () => { es.close(); setTimeout(openMouthStream, 3000) })
   } catch {}
@@ -350,7 +375,10 @@ window.addEventListener('relay-cfg', (e) => {
   const c = e.detail || {}
   if (Number.isFinite(c.zoom)) CFG.zoom = c.zoom
   if (Number.isFinite(c.viewY)) CFG.viewY = c.viewY
-  if (Number.isFinite(c.fps)) { CFG.fps = c.fps; applyFps() }
+  if (Number.isFinite(c.fps)) {
+    CFG.fps = Math.max(0, c.fps)
+    setFps(document.hasFocus() ? FPS_ACTIVE : (performance.now() - lastAct > 30000 ? FPS_IDLE : FPS_BLUR))
+  }
   if (typeof c.blink === 'boolean') { CFG.blink = c.blink; applyBlink() }
   applyTransform()
   saveState()

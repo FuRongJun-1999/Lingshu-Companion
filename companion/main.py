@@ -214,6 +214,7 @@ def handle(store: MdStore, ev: Stimulus, replier, body: Body | None = None) -> N
         try:
             from lingshu import enqueue
             enqueue(ev.actor_name or "未知", ev.text, text,
+                    actor_id=ev.actor_id,
                     kind=ev.kind, mood=mood, acts=acts,
                     importance=0.55 if ev.kind == "danmaku" else 0.45)
         except Exception as _e:
@@ -311,6 +312,9 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\n中断")
     finally:
+        close_source = getattr(source, "close", None)
+        if callable(close_source):
+            close_source()  # 释放 B 站 WebSocket 与心跳线程
         wd.stop()
         if hw:
             hw.stop()

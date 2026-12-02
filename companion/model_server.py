@@ -75,6 +75,17 @@ def _get(url: str, timeout: float = 3.0) -> str:
         return json.dumps({"error": str(e)[:60]}, ensure_ascii=False)
 
 
+def _post_json(url: str, payload: dict, timeout: float = 3.0) -> str:
+    try:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(url, data=body, method="POST",
+                                     headers={"content-type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read().decode("utf-8", "replace")
+    except Exception as e:
+        return json.dumps({"error": str(e)[:60]}, ensure_ascii=False)
+
+
 PAGE = r"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -142,6 +153,7 @@ h2{font-size:13px;margin:0 0 10px;color:var(--dim);font-weight:600;letter-spacin
 const logEl = document.getElementById('log');
 const log = m => { logEl.textContent = new Date().toLocaleTimeString() + '  ' + m + '\n' + logEl.textContent.slice(0, 800); };
 const B = '';
+const post = (url, body) => fetch(url, { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) });
 
 // 表情
 fetch('/api/exprs').then(r=>r.json()).then(d => {
@@ -150,7 +162,7 @@ fetch('/api/exprs').then(r=>r.json()).then(d => {
     const b = document.createElement('button');
     b.textContent = n;
     b.onclick = async () => {
-      const r = await fetch('/api/expr?name=' + encodeURIComponent(n));
+      const r = await post('/api/expr', {name:n});
       log('表情 → ' + n + '  ' + (await r.text()));
     };
     box.append(b);
@@ -164,7 +176,7 @@ fetch('/api/poses').then(r=>r.json()).then(d => {
     const b = document.createElement('button');
     b.textContent = n;
     b.onclick = async () => {
-      const r = await fetch('/api/pose?name=' + encodeURIComponent(n));
+      const r = await post('/api/pose', {name:n});
       log('姿态 → ' + n + '  ' + (await r.text()));
     };
     box.append(b);
@@ -193,7 +205,7 @@ SLIDERS.forEach(([key,label,min,max]) => {
   const v = document.createElement('span'); v.className='v'; v.textContent = (+inp.value).toFixed(2);
   inp.oninput = () => {
     v.textContent = (+inp.value).toFixed(2);
-    fetch('/api/pose-params?p=' + encodeURIComponent(JSON.stringify({[key]: +inp.value})) + '&ms=8000');
+    post('/api/pose-params', {params:{[key]: +inp.value}, ms:8000});
   };
   inputs[key] = { inp, v };
   d.append(lab); d.append(inp); d.append(v);
@@ -204,7 +216,7 @@ SLIDERS.forEach(([key,label,min,max]) => {
 document.querySelectorAll('[data-mouth]').forEach(b => {
   b.onclick = async () => {
     const v = b.dataset.mouth;
-    await fetch('/api/mouth?value=' + v);
+    await post('/api/mouth', {value:+v});
     log('口型 ' + v);
   };
 });
@@ -213,10 +225,10 @@ document.querySelectorAll('[data-mouth]').forEach(b => {
 document.querySelectorAll('[data-reset]').forEach(b => {
   b.onclick = async () => {
     if (b.dataset.reset === 'pose') {
-      await fetch('/api/reset-pose');
+      await post('/api/reset-pose', {});
       log('姿态已复位');
     } else {
-      await fetch('/api/reset-all');
+      await post('/api/reset-all', {});
       Object.entries(inputs).forEach(([k,o]) => {
         o.inp.value = (k.includes('EyeL')||k.includes('EyeR')) && k.includes('Open') ? 1 : 0;
         o.v.textContent = (+o.inp.value).toFixed(2);
@@ -237,6 +249,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("content-type", ctype)
         self.send_header("content-length", str(len(body)))
         self.send_header("cache-control", "no-store")
+        self.send_header("x-content-type-options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 
@@ -246,7 +259,66 @@ class Handler(BaseHTTPRequestHandler):
     def _text(self, s, code=200):
         self._send(code, s.encode("utf-8"), "text/plain; charset=utf-8")
 
+    def _local_request_ok(self):
+        host = self.headers.get("Host", "")
+        try:
+            parsed = urllib.parse.urlsplit("http://" + host)
+            if parsed.hostname not in ("127.0.0.1", "localhost") or parsed.port != self.server.server_address[1]:
+                return False
+        except ValueError:
+            return False
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True  # 本机脚本客户端；无浏览器 Origin
+        allowed_origins = {
+            f"http://{parsed.netloc}",
+            "http://127.0.0.1:8770", "http://127.0.0.1:8776",
+            "http://127.0.0.1:8777", "http://127.0.0.1:8778",
+        }
+        return origin in allowed_origins
+
+    def _read_json(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return None, 400
+        if length <= 0:
+            return None, 400
+        if length > 64 * 1024:
+            return None, 413
+        raw = self.rfile.read(length)
+        if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+            return None, 415
+        try:
+            value = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None, 400
+        return (value, 200) if isinstance(value, dict) else (None, 400)
+
+    def do_OPTIONS(self):
+        if not self._local_request_ok():
+            return self._json({"error": "forbidden"}, 403)
+        path = urllib.parse.urlparse(self.path).path
+        method = self.headers.get("Access-Control-Request-Method", "").upper()
+        if path not in ("/api/expr", "/api/pose", "/api/pose-params", "/api/mouth", "/api/reset-pose", "/api/reset-all") or method != "POST":
+            return self._json({"error": "preflight rejected"}, 403)
+        requested_headers = {h.strip().lower() for h in self.headers.get("Access-Control-Request-Headers", "").split(",") if h.strip()}
+        if not requested_headers or not requested_headers.issubset({"content-type"}):
+            return self._json({"error": "preflight rejected"}, 403)
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return self._json({"error": "Origin required"}, 403)
+        self.send_response(204)
+        self.send_header("access-control-allow-origin", origin)
+        self.send_header("access-control-allow-methods", "POST")
+        self.send_header("access-control-allow-headers", "Content-Type")
+        self.send_header("access-control-max-age", "300")
+        self.send_header("vary", "Origin")
+        self.end_headers()
+
     def do_GET(self):
+        if not self._local_request_ok():
+            return self._json({"error": "forbidden"}, 403)
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         if u.path in ("/", "/index.html"):
@@ -257,51 +329,66 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"list": _expressions()})
         if u.path == "/api/poses":
             return self._json({"list": [[k, v] for k, v in _poses().items()]})
-        if u.path == "/api/expr":
-            name = (q.get("name") or [""])[0]
-            return self._text(_get(BRIDGE + "/set?name=" + urllib.parse.quote(name)))
-        if u.path == "/api/pose":
-            name = (q.get("name") or [""])[0]
-            params = _poses().get(name) or {}
-            if not params:
-                return self._text('{"error":"unknown pose"}')
-            p = urllib.parse.quote(json.dumps(params))
-            return self._text(_get(BRIDGE + f"/pose?params={p}&ms=3000"))
-        if u.path == "/api/pose-params":
-            p = (q.get("p") or ["{}"])[0]
-            try:
-                ms_val = float((q.get("ms") or ["3000"])[0])
-                if not math.isfinite(ms_val):
-                    raise ValueError
-                ms = max(0, int(ms_val))
-            except ValueError:
-                return self._json({"error": "invalid ms"}, 400)
-            return self._text(_get(f"{BRIDGE}/pose?params={urllib.parse.quote(p)}&ms={ms}"))
-        if u.path == "/api/mouth":
-            try:
-                v_val = float((q.get("value") or ["0"])[0])
-                if not math.isfinite(v_val):
-                    raise ValueError
-                v = max(0, min(100, int(round(v_val))))
-            except ValueError:
-                return self._json({"error": "invalid value"}, 400)
-            return self._text(_get(f"{BRIDGE}/mouth?value={v}"))
-        if u.path == "/api/reset-pose":
-            zeros = {k: 0 for k in
-                     ["ParamAngleX", "ParamAngleY", "ParamAngleZ", "ParamBodyAngleX", "ParamBodyAngleZ",
-                      "LEar1", "LEar2", "LEar3", "REar1", "REar2", "REar3"]}
-            p = urllib.parse.quote(json.dumps(zeros))
-            return self._text(_get(BRIDGE + f"/pose?params={p}&ms=500"))
-        if u.path == "/api/reset-all":
-            zeros = {k: 0 for k in
-                     ["ParamAngleX", "ParamAngleY", "ParamAngleZ", "ParamBodyAngleX", "ParamBodyAngleZ",
-                      "LEar1", "LEar2", "LEar3", "REar1", "REar2", "REar3",
-                      "ParamEyeBallX", "ParamEyeBallY", "ParamBrowLY", "ParamBrowRY",
-                      "ParamMouthForm", "Hat2pha"]}
-            p = urllib.parse.quote(json.dumps(zeros))
-            return self._text(_get(BRIDGE + f"/pose?params={p}&ms=500"))
+        if u.path in ("/api/expr", "/api/pose", "/api/pose-params", "/api/mouth", "/api/reset-pose", "/api/reset-all"):
+            return self._json({"error": "POST required"}, 405)
         self._json({"error": "not found"}, 404)
 
+
+
+    def do_POST(self):
+        if not self._local_request_ok():
+            return self._json({"error": "forbidden"}, 403)
+        u = urllib.parse.urlparse(self.path)
+        body, status = self._read_json()
+        if status != 200:
+            return self._json({"error": "invalid JSON body"}, status)
+        if u.path == "/api/expr":
+            name = body.get("name")
+            if not isinstance(name, str) or not name.strip() or len(name) > 120:
+                return self._json({"error": "invalid expression"}, 400)
+            return self._text(_post_json(BRIDGE + "/set", {"name": name.strip()}))
+        if u.path == "/api/pose":
+            name = body.get("name")
+            if not isinstance(name, str):
+                return self._json({"error": "invalid pose"}, 400)
+            params = _poses().get(name) or {}
+            if not params:
+                return self._json({"error": "unknown pose"}, 400)
+            return self._text(_post_json(BRIDGE + "/pose", {"params": params, "ms": 3000}))
+        if u.path == "/api/pose-params":
+            params = body.get("params")
+            try:
+                ms_value = float(body.get("ms", 3000))
+                if not math.isfinite(ms_value) or not isinstance(params, dict):
+                    raise ValueError
+                ms = max(0, min(60000, int(ms_value)))
+                clean = {}
+                for key, value in params.items():
+                    if not isinstance(key, str) or not key.isascii() or not key.replace("_", "").isalnum() or len(key) > 80:
+                        raise ValueError
+                    number = float(value)
+                    if not math.isfinite(number) or abs(number) > 100:
+                        raise ValueError
+                    clean[key] = number
+            except (TypeError, ValueError):
+                return self._json({"error": "invalid params"}, 400)
+            return self._text(_post_json(BRIDGE + "/pose", {"params": clean, "ms": ms}))
+        if u.path == "/api/mouth":
+            try:
+                value = float(body.get("value", 0))
+                if not math.isfinite(value):
+                    raise ValueError
+                value = max(0, min(100, int(round(value))))
+            except (TypeError, ValueError):
+                return self._json({"error": "invalid value"}, 400)
+            return self._text(_post_json(BRIDGE + "/mouth", {"value": value}))
+        if u.path in ("/api/reset-pose", "/api/reset-all"):
+            names = ["ParamAngleX", "ParamAngleY", "ParamAngleZ", "ParamBodyAngleX", "ParamBodyAngleZ",
+                     "LEar1", "LEar2", "LEar3", "REar1", "REar2", "REar3"]
+            if u.path == "/api/reset-all":
+                names += ["ParamEyeBallX", "ParamEyeBallY", "ParamBrowLY", "ParamBrowRY", "ParamMouthForm", "Hat2pha"]
+            return self._text(_post_json(BRIDGE + "/pose", {"params": dict.fromkeys(names, 0), "ms": 500}))
+        return self._json({"error": "not found"}, 404)
 
 def main() -> int:
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)

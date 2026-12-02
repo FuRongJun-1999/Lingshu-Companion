@@ -138,7 +138,7 @@ function createStaticServer(opts) {
   }
 
   return {
-    /** 依次尝试 ports，第一个能绑上的就用；全失败则抛错（调用方回退 file://）。 */
+    /** 依次尝试 ports，第一个能绑上的就用；全失败则抛错，由 Electron 调用方安全退出。 */
     async start(ports) {
       const want = (ports && ports.length ? ports : (opts.ports || [opts.port || 8770]))
         .filter((p) => Number.isFinite(p))

@@ -188,8 +188,9 @@ class LingshuMemory:
 
     def remember_exchange(self, who: str, said: str, reply: str,
                           *, kind: str = "danmaku", mood: str = "",
-                          acts=None, importance: float = 0.5) -> str | None:
-        """把一问一答整理成 CCG 六要素正文再写入。"""
+                          acts=None, importance: float = 0.5,
+                          actor_id: str | None = None) -> str | None:
+        """写入一问一答；平台 actor_id 存为主要身份键，viewer 仅供旧记录兼容。"""
         who_clean = _one_line(who)
         said_clean = _one_line(said)[:60]
         reply_clean = _one_line(reply)[:80]
@@ -214,7 +215,8 @@ class LingshuMemory:
         ]
         return self.remember("\n".join(lines), tags=["live", kind_clean],
                              importance=importance,
-                             condition_space={"scene": "livestream", "viewer": who_clean})
+                             condition_space={"scene": "livestream", "viewer": who_clean,
+                                              **({"actor_id": _one_line(actor_id)} if actor_id else {})})
 
     def sync_flush(self) -> None:
         """将已打开的 MdCG 索引缓冲同步落盘（不触发懒加载）。"""
@@ -287,9 +289,11 @@ def _parse_node(path: Path) -> dict | None:
     fm, body = parsed
 
     viewer = ""
+    actor_id = ""
     cs = fm.get("condition_space")
     if isinstance(cs, dict):
         viewer = str(cs.get("viewer") or "")
+        actor_id = str(cs.get("actor_id") or "")
 
     created = 0.0
     raw_created = fm.get("created_at")
@@ -345,6 +349,7 @@ def _parse_node(path: Path) -> dict | None:
     return {
         "id": path.stem,
         "viewer": viewer,
+        "actor_id": actor_id,
         "created": created,
         "importance": importance,
         "tags": tags,
@@ -354,12 +359,11 @@ def _parse_node(path: Path) -> dict | None:
 
 
 def recall(viewer: str = "", limit: int = 5, days: int = 7,
-           query: str = "", root: Path | str | None = None) -> list:
-    """查某个观众最近说过什么。返回按时间倒序的条目列表。
+           query: str = "", root: Path | str | None = None,
+           actor_id: str | None = None) -> list:
+    """查最近对话；有 actor_id 时按稳定平台 ID 严格过滤，否则按 viewer 兼容旧用法。
 
-    直接扫 contextual/live_*.md 而不走 MdCG.search：
-    我们需要按 condition_space.viewer 精确过滤，而 search 的条件闸门
-    是给语义检索用的，按人过滤反而更绕。一场几十条，扫文件毫秒级。
+    直接扫 contextual/live_*.md 而不走 MdCG.search：按身份键精确过滤比语义检索可靠。
     """
     contextual_dir = (Path(root) if root is not None else Path(LS.data_root)) / "contextual"
     if not contextual_dir.exists():
@@ -378,7 +382,11 @@ def recall(viewer: str = "", limit: int = 5, days: int = 7,
                 continue
             if node["created"] and node["created"] < cutoff:
                 continue
-            if viewer and node["viewer"] != viewer:
+            # 有稳定平台 ID 时绝不退回昵称匹配；旧条目没有 actor_id 时只允许名字回退。
+            if actor_id:
+                if node.get("actor_id") != actor_id:
+                    continue
+            elif viewer and node["viewer"] != viewer:
                 continue
             if query:
                 hay = node["said"] + node["reply"]
@@ -391,10 +399,11 @@ def recall(viewer: str = "", limit: int = 5, days: int = 7,
     return out[:max(1, limit)]
 
 
-def recall_block(viewer: str, limit: int = 4, per_len: int = 46,
-                 root: Path | str | None = None) -> str:
-    """把检索结果拼成可直接塞进 prompt 的一段话。空则返回空串。"""
-    items = recall(viewer=viewer, limit=limit, root=root)
+def recall_block(viewer: str = "", limit: int = 4, per_len: int = 46,
+                 root: Path | str | None = None,
+                 actor_id: str | None = None) -> str:
+    """把检索结果拼成可直接塞进 prompt 的一段话；优先按稳定 actor_id。"""
+    items = recall(viewer=viewer, limit=limit, root=root, actor_id=actor_id)
     if not items:
         return ""
     lines = []

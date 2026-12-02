@@ -31,6 +31,16 @@ ok('头+外站拒绝', g.mutationOk({ 'x-body-action': '1', origin: 'https://evi
 ok('外站+无头拒绝', g.mutationOk({ origin: 'https://evil.com' }) === false)
 ok('头值不对拒绝', g.mutationOk({ 'x-body-action': 'true' }) === false)
 ok('大小写头名放行', g.mutationOk({ 'X-Body-Action': '1' }) === true)
+const uiOrigin = 'http://127.0.0.1:8770'
+ok('桌宠 UI 可预检变更 POST', g.preflightOk(uiOrigin, '/fit', 'POST', ['x-body-action'], uiOrigin))
+ok('桌宠 UI 可预检只读 GET', g.preflightOk(uiOrigin, '/state', 'GET', ['X-Body-Action'], uiOrigin))
+ok('其它 loopback Origin 不可预检', !g.preflightOk('http://localhost:3000', '/hide', 'POST', ['x-body-action'], uiOrigin))
+ok('mutation GET 不可预检', !g.preflightOk(uiOrigin, '/hide', 'GET', ['x-body-action'], uiOrigin))
+ok('额外头不可预检', !g.preflightOk(uiOrigin, '/hide', 'POST', ['x-body-action', 'authorization'], uiOrigin))
+ok('无必要请求头不可预检', !g.preflightOk(uiOrigin, '/hide', 'POST', [], uiOrigin))
+ok('mutation 只接受 POST', g.mutationMethodOk('POST') === true)
+ok('mutation 拒绝 GET', g.mutationMethodOk('GET') === false)
+ok('mutation 拒绝 HEAD', g.mutationMethodOk('HEAD') === false)
 
 // ── 端点分类 ──
 ok('/state 是只读', g.isMutating('/state') === false)

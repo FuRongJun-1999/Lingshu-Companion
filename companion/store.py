@@ -17,14 +17,15 @@
 # 不适用条件：
 #   - 回填需重写整个当日文件（日文件 ~100KB 时可接受，>5MB 需改分片）
 #   - 不做索引：查询靠扫描 + 正则，适合每天数百条；上万条需另建索引
-#   - 单进程假设
+#   - 同一数据目录的跨进程写入通过 .store.lock 串行化（本机文件系统）
 """
 from __future__ import annotations
 
-import hashlib
 import os
 import re
+import uuid
 import threading
+from contextlib import contextmanager
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,6 +36,33 @@ BLOCK_RE = re.compile(r"<!-- id:([0-9a-f]{12}) -->.*?\n(.*?)(?=\n<!-- id:|\Z)", 
 _LINEBREAK_RE = re.compile(r"[\r\n\x0b\x0c\x85\u2028\u2029]+")
 _LINEBREAK_SINGLE_RE = re.compile(r"\r\n|[\r\x0b\x0c\x85\u2028\u2029]")
 _META_LINE_RE = re.compile(r"- (?=(?:类型|状态|动作|情绪|延迟|ID|首次|最近|互动|亲密度)：)")
+
+
+@contextmanager
+def _process_lock(path: Path):
+    """跨进程互斥：POSIX flock / Windows msvcrt 锁定同一 lock 文件首字节。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as lock_file:
+        lock_file.seek(0, os.SEEK_END)
+        if lock_file.tell() == 0:
+            lock_file.write(b"0")
+            lock_file.flush()
+        lock_file.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def _escape_md_markers(text: str) -> str:
@@ -132,14 +160,14 @@ class MdStore:
         self.inter_dir.mkdir(parents=True, exist_ok=True)
         self.rel_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._process_lock_path = self.root / ".store.lock"
         self._seq = 0
 
     # ---------- 内部 ----------
 
     def _new_id(self) -> str:
-        self._seq = (self._seq + 1) % 0xFFFF
-        raw = f"{_now().isoformat()}-{self._seq}"
-        return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+        # 跨进程写入时不能依赖实例内计数器；UUID 保持现有 12 位 hex 格式。
+        return uuid.uuid4().hex[:12]
 
     def _day_path(self, dt: datetime | None = None) -> Path:
         dt = dt or _now()
@@ -220,7 +248,7 @@ class MdStore:
         iid = self._new_id()
         block = self._render_block(iid, dt, actor_id, actor_name, kind, text)
         clean_aid = _sanitize_inline(actor_id, escape_sep=True)
-        with self._lock:
+        with self._lock, _process_lock(self._process_lock_path):
             path = self._day_path(dt)
             body = self._ensure_day_header(path, dt)
             _atomic_write(path, body + block)
@@ -239,7 +267,7 @@ class MdStore:
     ) -> bool:
         """回填应答。按 id 定位并重写当日文件。"""
         acts_list = list(acts or [])
-        with self._lock:
+        with self._lock, _process_lock(self._process_lock_path):
             # 逐日文件查找（应答可能跨零点）
             for path in sorted(self.inter_dir.glob("*.md"), reverse=True):
                 text = path.read_text(encoding="utf-8")

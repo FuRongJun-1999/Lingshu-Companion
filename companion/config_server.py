@@ -20,12 +20,46 @@ import sys
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from providers import P  # noqa: E402
 
 PORT = 8793
+
+
+def _valid_host(headers) -> bool:
+    """只接受访问本机回环服务的 Host，阻断 DNS rebinding。"""
+    try:
+        parsed = urlsplit("//" + (headers.get("Host") or ""))
+        return parsed.hostname in ("127.0.0.1", "localhost") and parsed.port is not None
+    except (TypeError, ValueError):
+        return False
+
+
+def _same_origin(headers) -> bool:
+    """只接受与当前服务 Host 完全同源的浏览器 POST。"""
+    origin = headers.get("Origin")
+    host = headers.get("Host")
+    if not origin or not _valid_host(headers):
+        return False
+    try:
+        parsed = urlsplit(origin)
+        host_parts = urlsplit("//" + host)
+        return (
+            parsed.scheme == "http"
+            and parsed.netloc.lower() == host.lower()
+            and host_parts.hostname in ("127.0.0.1", "localhost")
+            and host_parts.port is not None
+            and parsed.path in ("", "/")
+            and not parsed.query
+            and not parsed.fragment
+            and parsed.username is None
+            and parsed.password is None
+        )
+    except (TypeError, ValueError):
+        return False
 
 PAGE = r"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -183,6 +217,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
+        if not _valid_host(self.headers):
+            return self._json({"error": "invalid Host"}, 403)
         if u.path in ("/", "/index.html"):
             return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
         if u.path == "/api/caps":
@@ -204,11 +240,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
-        n = int(self.headers.get("content-length") or 0)
         try:
-            data = json.loads(self.rfile.read(n) or b"{}")
-        except Exception:
-            data = {}
+            n = int(self.headers.get("content-length") or 0)
+        except (TypeError, ValueError):
+            return self._json({"error": "invalid content-length"}, 400)
+        if n <= 0 or n > 65536:
+            return self._json({"error": "invalid request size"}, 400)
+        raw = self.rfile.read(n)
+        if not _same_origin(self.headers):
+            return self._json({"error": "cross-origin request rejected"}, 403)
+        if self.headers.get_content_type() != "application/json":
+            return self._json({"error": "application/json required"}, 415)
+        try:
+            data = json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return self._json({"error": "invalid JSON"}, 400)
+        if not isinstance(data, dict):
+            return self._json({"error": "JSON object required"}, 400)
+        if u.path not in ("/api/current", "/api/params", "/api/secret", "/api/test"):
+            return self._json({"error": "not found"}, 404)
         if u.path == "/api/current":
             ok = P.set_current(data.get("cap", ""), data.get("name", ""))
             return self._json({"ok": ok})
