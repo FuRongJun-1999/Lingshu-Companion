@@ -35,7 +35,7 @@
             "url": "http://127.0.0.1:8010",
             "voice": "whale-voice.wav"
           },
-          "note": "现有声音，别换"
+          "note": "本地 VoxCPM2 克隆；需 companion/assets/whale-voice.wav 与同名 .txt 逐字转写，缺文件时合成直接失败（probe 会报缺失路径）"
         },
         "edge_tts": {
           "label": "Edge TTS（规划中）",
