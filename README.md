@@ -38,6 +38,22 @@ LLM 还会基于错字继续往下聊，越聊越偏。
 
 配套还有别名纠错表（`config/aliases.json`），把「林叔」「凌叔」「您叔」自动换成「灵枢」。
 
+## 语音合成（TTS）
+
+当前代码只实现一条链路：**本地 VoxCPM2 音色克隆**（HTTP），不是微软/Edge 自带声音。
+
+- **服务**：容器 `cortico-tts`（镜像基于 Ubuntu 22.04 + CUDA，`docker run` 手动起，`--restart unless-stopped`），跑 `llama-tts-server`，加载 `VoxCPM2-BaseLM-F16.gguf` 与 `VoxCPM2-Acoustic-F16.gguf`，监听 `127.0.0.1:8010`，模型目录只读挂到容器 `/models`。
+- **接口**：`POST /v1/audio/speech`（OpenAI 兼容形状）。`GET /health` 只报进程状态，**会假健康**——推理队列卡死时照样回 `ok`，所以本项目用 `probe_tts()` 实打实合成一句来判断。
+- **参考音色（必须）**：`companion/assets/whale-voice.wav` + 同名 `whale-voice.txt`（**逐字转写**，文本与音频不一致会让音色跑偏）。建议 24 kHz 单声道、10 秒以上清晰人声。这两个文件不进仓库（见 `.gitignore`）。
+- **配置**：`config/services.json` → `capabilities.tts.params.url`（默认 `http://127.0.0.1:8010`）与 `params.voice`（参考文件名）。**换声音＝换 wav/txt**，不用改代码；缺参考音色时 `synth_tts()` 直接失败，`probe_tts()` 会报 `音色参考缺失：<路径>`。
+- **起服务**：本仓不提供这个推理容器的镜像和权重，需要自备 CUDA 环境 + GGUF 模型，或换成任何兼容 `/v1/audio/speech` 的 VoxCPM2 服务。起好后自检：
+
+```bash
+python -c "import sys; sys.path.insert(0,'companion'); import body; print(body.probe_tts())"
+```
+
+- **微软声音（`edge_tts`）**：配置里只有占位项，代码未实现合成与探活，不能当免部署兜底。要用微软语音需要另写一个 TTS 后端（或先在本机装好 SAPI/Edge 服务再对接）。
+
 ## 前提：灵枢大脑
 
 记忆功能依赖 [灵枢](https://github.com/FuRongJun-1999/dsh-memory) 认知图。
