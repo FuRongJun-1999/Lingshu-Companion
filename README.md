@@ -55,6 +55,33 @@ python -c "import sys; sys.path.insert(0,'companion'); import body; print(body.p
 - **零部署兜底（`sapi`）**：用 Windows 自带的 `System.Speech`（系统默认中文语音，语速 0）。不联网、不占显存、不需要参考音色，代价是音色固定、不像克隆。切换方式：把 `config/services.json` 的 `capabilities.tts.current` 改成 `sapi`（或面板里选），`probe_tts()` 会走同一条合成路径验证。
 - **微软 Edge 声音（`edge_tts`）**：仍是占位项，代码未实现合成与探活；要用得另写后端。
 
+## QQ 桥接（私聊主人 / 群聊）
+
+让同一个她通过 QQ 跟主人私聊、在群里说话，并能驱动桌面形象。
+
+- **前置**：一个 QQ 小号 + OneBot v11 协议端（本项目按 SnowLuma 的 `config/onebot_3103225409.json` 读取 WS 地址与 token；其它实现只要兼容 OneBot v11 即可）。HTTP 3000 / WS 3001 是它的默认端口。
+- **启动**：
+
+```bash
+python companion/qq_bridge.py --selftest   # 离线自检：密钥/灵魂/伴侣库/模型/信任表
+python companion/qq_bridge.py              # 常驻，连 OneBot
+```
+
+- **配置**：`cp config/qq.local.example.json config/qq.local.json` 再按需改。字段：
+  | 字段 | 说明 |
+  |---|---|
+  | `onebotConfig` | 协议端配置（读 `wsServers[0]` 的端口与 token） |
+  | `soul` / `credentials` | 灵魂文件与密钥文件路径 |
+  | `memoryLib` / `memoryRepo` | 伴侣记忆库与 `dsh-memory` 代码目录 |
+  | `dataDir` | 信任表、群白名单、对话历史的存放目录（**不进仓库**） |
+  | `ownerQQ` / `selfQQ` | 私聊唯一放行对象 / 机器人自己的号 |
+  | `body.enabled` | 是否把回复接到桌面形象 |
+  | `body.speakPrivate` / `body.speakGroup` | 私聊/群聊是否本地 TTS 出声（带口型） |
+
+- **行为**：私聊只接 `ownerQQ`，其余在消息层丢弃；群聊每 10 条（或 90 秒）整理一次，主动回复 ≤3 次/分钟，被 @ 不受限；信任三态（观察/朋友/黑名单），黑名单入口即丢；`private` 标签内容群聊检索不到。
+- **与桌宠的关系**：每次发出回复后，后台线程调 `companion/qq_body.py`，向 8789 发姿态与表情；私聊默认出声（`speakPrivate`），群聊默认只动表情。bridge 不在跑时只回文字，动作静默失败。
+- **隐私**：`config/qq.local.json`、`data/`、音色参考都不进仓库；换模型后要同步改 `config/body-mapping.json` 的表情名。
+
 ## 前提：灵枢大脑
 
 记忆功能依赖 [灵枢](https://github.com/FuRongJun-1999/dsh-memory) 认知图。
