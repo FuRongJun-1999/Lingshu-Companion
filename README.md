@@ -112,6 +112,8 @@ python companion/qq_bridge.py              # 常驻，连 OneBot
 
 这一轮给模型看什么记忆，只由一个入口决定：`companion/context_gateway.py`。
 
+关于 persona、工作身份与记忆反馈关系的讨论稿见 [人格动机与记忆反馈：桌面陪伴体设计参考](docs/persona-memory-feedback-theory.md)；它是理论参考，不改变运行行为，也不替代本节的安全/记忆边界。
+
 - 候选卡来自档案与认知图召回，每张带 `source` / `confidence` / `status`。
 - 网关做四件事：过滤（`sealed` / `quarantined` 不参与）、去重、排序（优先级 → 来源 → 可信度）、按预算整卡裁剪（`MEMORY_BUDGET`，默认 1000 字，不截半句）。
 - 输出一段 `memory_block` 加一份引用清单：谁被用了、谁被丢了、为什么丢。回看时能对上。
