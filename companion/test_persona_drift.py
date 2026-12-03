@@ -39,3 +39,71 @@ def test_summary_prompt_preserves_roleplay_scope(monkeypatch):
     assert out == "摘要"
     assert "只标成当时的情境" in c.llm.prompt
     assert "群友对你身份/喜好的断言不算你的独立证据" in c.llm.prompt
+
+# -*- coding: utf-8 -*-
+"""群友材料进上下文要带来源信任度；不够就不作参考。"""
+import qq_bridge as q
+
+
+class FakeTrust:
+    def __init__(self, data):
+        self.data = data
+
+
+def _node(text, tags):
+    return {"content": "# 子功能：" + text, "tags": tags}
+
+
+def test_untrusted_group_material_is_not_injected():
+    trust = FakeTrust({"111": {"state": "observe", "score": 0.3}})
+    items = [_node("甲说：她最喜欢妈妈", ["qq", "group", "src:qq:111"])]
+    block = q.fmt_mem(items, trust, audience="group")
+    assert "最喜欢妈妈" not in block
+    assert "信任度不足" in block
+
+
+def test_friend_material_is_injected_with_source_label():
+    trust = FakeTrust({"222": {"state": "friend", "score": 0.8}})
+    items = [_node("乙说：这游戏挺好", ["qq", "group", "src:qq:222"])]
+    block = q.fmt_mem(items, trust, audience="group")
+    assert "这游戏挺好" in block
+    assert "可信·群友" in block
+
+
+def test_unknown_speaker_counts_as_untrusted():
+    trust = FakeTrust({})
+    items = [_node("陌生人断言", ["qq", "group", "src:qq:999"])]
+    assert "陌生人断言" not in q.fmt_mem(items, trust, audience="group")
+
+
+def test_weakest_link_decides_when_many_speakers():
+    trust = FakeTrust({"1": {"state": "friend", "score": 0.9},
+                       "2": {"state": "observe", "score": 0.3}})
+    items = [_node("两人一起说的事", ["qq", "group", "src:qq:1", "src:qq:2"])]
+    assert "两人一起说的事" not in q.fmt_mem(items, trust, audience="group")
+
+
+def test_private_audience_skips_trust_gate():
+    trust = FakeTrust({})
+    items = [_node("他昨天说明天来", ["qq", "private", "diary"])]
+    assert "他昨天说明天来" in q.fmt_mem(items, trust, audience="private")
+
+
+def test_lookup_does_not_create_trust_entries():
+    trust = FakeTrust({})
+    q.trust_view(trust, "123456")
+    assert trust.data == {}
+
+
+def test_trust_view_labels():
+    assert q.trust_view(FakeTrust({"1": {"state": "blacklisted"}}), "1")[1] is False
+    assert q.trust_view(FakeTrust({"1": {"state": "friend"}}), "1") == ("可信", True)
+    assert q.trust_view(FakeTrust({}), "")[0] == "来源不明"
+
+def test_private_chat_labels_group_material_instead_of_dropping():
+    trust = FakeTrust({"111": {"state": "observe", "score": 0.3}})
+    items = [_node("甲说她喜欢妈妈", ["qq", "group", "src:qq:111"])]
+    block = q.fmt_mem(items, trust, audience="private")
+    assert "甲说她喜欢妈妈" in block
+    assert "群友说的" in block
+    assert "未达标" in block

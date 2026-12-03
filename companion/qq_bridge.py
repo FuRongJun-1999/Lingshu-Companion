@@ -733,25 +733,102 @@ def consolidation_items(data: dict) -> list[tuple[str, str, object]]:
     ]
 
 
-def fmt_mem(items) -> str:
-    """记忆节点转提示词片段：只取「子功能」那一行，并按总量封顶。"""
+#: 群友材料进上下文的信任门槛。不够就是不够——不作为参考，不是标一下继续用。
+TRUST_MIN_SCORE = 0.5
+TRUST_OK_STATES = ("friend",)
+
+
+def trust_view(trust, qq: str) -> tuple:
+    """返回 (标签, 能否作参考)。查不到信任度就当不够：宁可少用，不用错。"""
+    qq = str(qq or "").strip()
+    if not qq:
+        return ("来源不明", False)
+    # 只读：Trust.get() 查不到会新建条目并写回，拿它做查询等于「查一次就算认识」。
+    rec = None
+    data = getattr(trust, "data", None)
+    if isinstance(data, dict):
+        rec = data.get(qq)
+    elif trust is not None:
+        try:
+            rec = trust.get(qq)
+        except Exception:
+            rec = None
+    if not rec:
+        return ("陌生群友", False)
+    state = str(rec.get("state") or "observe")
+    if state == "blacklisted":
+        return ("已拉黑", False)
+    if state == "suspect":
+        return ("可疑", False)
+    if state in TRUST_OK_STATES:
+        return ("可信", True)
+    try:
+        score = rec.get("score")
+        if score is not None and float(score) >= TRUST_MIN_SCORE:
+            return ("观察中·达标", True)
+    except (TypeError, ValueError):
+        pass
+    return ("观察中·未达标", False)
+
+
+def mem_sources(item) -> tuple:
+    """从记忆节点读 (类别, 涉及群友号)。没写来源就是来源不明。"""
+    tags = [str(t) for t in ((item or {}).get("tags") or [])]
+    qqs = [t[len("src:qq:"):] for t in tags if t.startswith("src:qq:")]
+    if qqs:
+        return ("群友", qqs)
+    if "group" in tags:
+        return ("群记录", [])
+    if "private" in tags:
+        return ("私聊", [])
+    return ("记忆", [])
+
+
+def fmt_mem(items, trust=None, audience: str = "group") -> str:
+    """记忆转提示词：带来源；群友材料按信任度卡，不够就不作参考。
+
+    audience="private" 是主人私聊，不走信任门槛；其余一律按群友材料算。
+    """
     if not items:
         return ""
-    lines = ["## 你记得的事"]
+    lines = []
     used = 0
+    skipped = 0
     for it in items:
-        body = it["content"] or ""
+        body = (it or {}).get("content") or ""
         m = re.search(r"^#\s*子功能：(.+)$", body, re.M)
         text = (m.group(1) if m else body).strip().replace("\n", " ")
         text = re.sub(r"\s+", " ", text)
         if not text:
             continue
+        kind, qqs = mem_sources(it)
+        if qqs:
+            # 短板原则：一条材料牵涉多人时，按最低的那个信任度判
+            label, ok = "观察中", False
+            for q in qqs:
+                label, ok = trust_view(trust, q)
+                if not ok:
+                    break
+            if audience == "private":
+                # 主人私聊：不丢，但必须标出这是谁说的、可信到什么程度
+                text = "[" + label + "·群友说的] " + text
+            elif ok:
+                text = "[" + label + "·群友] " + text
+            else:
+                skipped += 1
+                continue
+        elif kind == "群记录":
+            text = "[群记录·不是你的结论] " + text
         text = text[:MEM_ITEM_CHARS]
         if used + len(text) > MEM_TOTAL_CHARS:
             break
         used += len(text)
         lines.append("- " + text)
-    return "\n".join(lines) if len(lines) > 1 else ""
+    if skipped:
+        lines.append("- （另有 " + str(skipped) + " 条群友材料因信任度不足未采用）")
+    if not lines:
+        return ""
+    return "## 你记得的事\n" + "\n".join(lines)
 
 
 _TRAIL_PUNCT = "。．.!！?？…~～，,、；;：: 　"
@@ -1036,7 +1113,7 @@ class Companion:
         conv = "private:" + qq
         mems = self.mem.search(text, k=4, allow_private=True)
         hist = self.history.render(conv)
-        system = build_system(self.soul, "\n\n".join(p for p in [fmt_mem(mems), hist] if p))
+        system = build_system(self.soul, "\n\n".join(p for p in [fmt_mem(mems, self.trust, audience="private" if conv.startswith("private:") else "group"), hist] if p))
         user = fmt_msgs([{"qq": qq, "nick": nick, "text": text}]) + \
             "\n\n他在跟你私聊。"
         # 私聊只有他，允许提他
@@ -1145,7 +1222,7 @@ class Companion:
         mems = self.mem.search(text, k=4, allow_private=False)
         hist = self.history.render(conv)
         system = build_system(
-            self.soul, "\n\n".join(p for p in [fmt_mem(mems), hist] if p))
+            self.soul, "\n\n".join(p for p in [fmt_mem(mems, self.trust, audience="private" if conv.startswith("private:") else "group"), hist] if p))
         user = ("## 有人在群里 @ 你\n"
                 + item.get("nick") + "(" + item.get("qq") + "): " + text
                 + "\n\n直接回他一句。")
@@ -1173,7 +1250,7 @@ class Companion:
         hist = self.history.render(conv)
 
         system = build_system(
-            self.soul, "\n\n".join(p for p in [fmt_mem(mems), hist] if p))
+            self.soul, "\n\n".join(p for p in [fmt_mem(mems, self.trust, audience="private" if conv.startswith("private:") else "group"), hist] if p))
         user = ("## 群里刚说的 " + str(len(batch)) + " 条\n" + convo +
                 "\n\n只输出 JSON，不要别的文字：\n"
                 '{"summary":"这10条在聊什么，一句话",'
@@ -1206,7 +1283,10 @@ class Companion:
                          + "；".join(str(s) for s in speakers)[:300] + "\n"
                          "# 执行：每 10 条自动整理\n# 验证方式：已写入\n"
                          "# 不适用条件：不跨群使用"),
-                tags=["qq", "group", "群摘要"], importance=0.4)
+                tags=["qq", "group", "群摘要"] + [
+                    "src:qq:" + q for q in sorted({
+                        str(m.get("qq") or "") for m in batch if m.get("qq")})],
+                importance=0.4)
             self.stats["summaries"] += 1
 
         for item in (data.get("friend") or []):
