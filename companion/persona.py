@@ -4,7 +4,7 @@
 # 功能名：说话提示词组装
 # 生效条件：memory.py 可读档案；llm.py 可用
 # 子功能：
-#   - 固定人设（鲸鱼娘·傲娇·嘴硬心软）
+#   - 自我（灵魂文件，可选） + 角色（主播设定，始终保持）
 #   - 注入观众档案摘要（限长，避免吃满上下文）
 #   - 注入当前情境（谁说的、什么类型）
 # 执行：
@@ -35,7 +35,33 @@ def _constitution() -> str:
     return _FALLBACK
 
 
-PERSONA = _constitution()
+#: 自我（灵魂文件）与角色（主播设定）分开：前者是「我是谁」，后者是「我在这个场合是谁」。
+#: 两份都从本地读，都不进仓库；配了 soul 就叠在角色前面，没配就只有角色。
+def _soul() -> str:
+    import os
+
+    path = os.environ.get("LINGSHU_SOUL") or ""
+    if not path:
+        try:
+            import json
+            from pathlib import Path as _P
+            cfg = json.loads((_P(__file__).resolve().parent.parent / "config.local.json")
+                             .read_text(encoding="utf-8"))
+            path = str(cfg.get("soul") or "")
+        except Exception:
+            path = ""
+    if not path:
+        return ""
+    try:
+        from pathlib import Path as _P
+        text = _P(path).read_text(encoding="utf-8").strip()
+    except Exception:
+        return ""
+    return text
+
+
+SOUL = _soul()
+PERSONA = (SOUL + chr(10) + chr(10) + _constitution()).strip() if SOUL else _constitution()
 
 #: 防八股：给模型的说话规则（方向来自合作方教程《养鱼手册》）
 try:
