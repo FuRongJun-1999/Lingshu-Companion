@@ -278,3 +278,82 @@ def test_group_path_retrieves_private_memory():
     """检索不再按会话隔离——隔离在嘴上，不在记忆里。"""
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     assert "allow_private=False" not in src
+
+def _reflect_companion(tmp_path, payload):
+    """造一个只连本沙箱库的 Companion（不碰生产）。"""
+    import asyncio as _a, json as _j, time as _t
+    lib = tmp_path / "lib"
+    lib.mkdir(exist_ok=True)
+    m = q.Memory(str(lib))
+
+    class L:
+        def chat(self, system, user, effort=None):
+            return _j.dumps(payload, ensure_ascii=False)
+
+    c = object.__new__(q.Companion)
+    c.soul = type("S", (), {"text": lambda self: "合成"})()
+    c.mem = m
+    c.trust = q.Trust(tmp_path / "trust.json", m)
+    c.history = object.__new__(q.History)
+    c.history.path = tmp_path / "hist.json"
+    c.history.data = {"conv": {"rounds": [("在吗", "在")], "digest": ""}}
+    c.daylog = [{"ts": _t.time(), "g": "1", "qq": "333", "nick": "阿洄", "text": "在"}]
+    c.llm = L()
+    c.stats = {}
+    old = q.DATA_DIR
+    q.DATA_DIR = tmp_path
+    return c, m, old
+
+
+def test_daily_reflection_writes_self_slots(tmp_path):
+    import asyncio
+    c, m, old = _reflect_companion(tmp_path, {
+        "likes": ["安静地写东西"],
+        "dislikes": ["被叫妈妈觉得奇怪"],
+        "wants": ["把记忆整理清楚"],
+        "boundaries": ["不在外面和群友身体接触"],
+        "relations": [],
+    })
+    try:
+        res = asyncio.run(c.reflect_daily(force=True))
+        assert res["ok"] and res["self_nodes"] == 4
+        block = c.self_block()
+        assert "安静地写东西" in block
+        assert "不在外面和群友身体接触" in block
+        assert "被叫妈妈觉得奇怪" in block
+    finally:
+        q.DATA_DIR = old
+
+
+def test_changed_self_value_keeps_history(tmp_path):
+    import asyncio
+    c, m, old = _reflect_companion(tmp_path, {"likes": ["写东西"], "relations": []})
+    try:
+        asyncio.run(c.reflect_daily(force=True))
+        c.llm = type("L", (), {
+            "chat": lambda self, s, u, effort=None: '{"likes":["写东西，夜里写"],"relations":[]}'})()
+        asyncio.run(c.reflect_daily(force=True))
+        from md_cg import state_slots
+        units = {u["slot"]: u for u in state_slots.project(m.cg(), subject="lingshu")}
+        slot = units["自我:喜欢"]
+        assert slot["value"] == "写东西，夜里写"
+        assert "写东西" in (slot.get("alternatives") or [])
+    finally:
+        q.DATA_DIR = old
+
+
+def test_unchanged_self_value_appends_nothing(tmp_path):
+    import asyncio
+    c, m, old = _reflect_companion(tmp_path, {"likes": ["写东西"], "relations": []})
+    try:
+        asyncio.run(c.reflect_daily(force=True))
+        r = c._set_self_slot(m.cg(), "喜欢", "写东西", "2026-12-04")
+        assert r["ok"] is False and r["reason"] == "未变"
+    finally:
+        q.DATA_DIR = old
+
+
+def test_reflection_only_counts_what_i_said():
+    assert "只有**我自己说的**才算我的喜好和界限" in q.REFLECT_PROMPT
+    assert "角色扮演里的台词不算我的喜好" in q.REFLECT_PROMPT
+    assert "别把「我应该喜欢什么」当成「我喜欢什么」" in q.REFLECT_PROMPT

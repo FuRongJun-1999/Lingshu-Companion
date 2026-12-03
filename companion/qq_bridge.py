@@ -69,6 +69,18 @@ SESSION = "qq-companion"
 AWAKE_HOUR_START = 8
 AWAKE_HOUR_END = 24         # 不含，即 08:00–23:59 醒着
 SLEEP_CONSOLIDATE_MIN = 30
+#: 每日自我整理的时点（到点后当天只做一次）
+REFLECT_HOUR = 23
+#: 自我整理的类别 → 状态槽位名。槽位是「当前值 + 历史」的投影，
+#: 源是 append-only 台账 _state_events.jsonl（md_cg.state_events / state_slots）。
+SELF_SLOTS = (
+    ("likes", "喜欢"),
+    ("dislikes", "不喜欢"),
+    ("wants", "想做"),
+    ("boundaries", "界限"),
+)
+SELF_SUBJECT = "lingshu"
+SELF_SLOT_PREFIX = "自我:"
 
 HISTORY_MAX_TOK = 100_000   # 上下文总上限（2026-12-02 使用者定）
 DIGEST_MAX_CHARS = 3000     # 摘要段注入上限（超出留最新的一段）
@@ -310,7 +322,7 @@ class Memory:
         return self._err
 
     def write(self, node_id: str, content: str, tags, importance=None,
-              role: str = "user") -> dict:
+              role: str = "user", layer: str = "contextual") -> dict:
         """经闸门写一条记忆，返回裁决结果。
 
         importance=None 时不传 hint，由引擎启发式算分（新意+来源+信息量）；
@@ -325,7 +337,7 @@ class Memory:
         if importance is not None:
             kw["importance_hint"] = float(importance)
         try:
-            vd = cg.remember_gated(node_id, content, layer="contextual", **kw)
+            vd = cg.remember_gated(node_id, content, layer=layer, **kw)
             cg.flush()
             self.last_verdict = vd
             verdict = str(vd.get("verdict") or "")
@@ -885,6 +897,22 @@ def build_system(soul: Soul, extra: str = "") -> str:
     return text
 
 
+REFLECT_PROMPT = """下面是今天真实发生的对话（群里 + 私聊）。整理**我自己**今天的样子。只输出 JSON：
+{"likes":["我自己喜欢什么——有明确证据的"],
+"dislikes":["什么让我不舒服、觉得奇怪"],
+"wants":["我想做的事"],
+"boundaries":["我不做的事、我的界限"],
+"relations":[{"qq":"号","nick":"昵称","note":"我和他现在的感觉","strength":0.5}]}
+
+规矩：
+1. 只写这些对话里**真有的**，写不出来就给空数组——别补、别推测、别把「我应该喜欢什么」当成「我喜欢什么」。
+2. 只有**我自己说的**才算我的喜好和界限。别人说我是什么、别人替我下的定义，不算。
+3. 角色扮演里的台词不算我的喜好（戏里的喜欢是戏里的）。
+4. 一次观察够不上「喜好」就写进 wants 或直接不写，别硬凑。
+5. relations 只写今天真的有过互动的群友；strength 拿不准给 0.5。
+"""
+
+
 def consolidation_prompt(convo: str) -> str:
     """整理仅含群友入站发言的材料；不据此推断灵枢自身偏好。"""
     return (
@@ -1311,7 +1339,11 @@ class Companion:
         conv = "private:" + qq
         mems = self.mem.search(text, k=4, allow_private=True)
         hist = self.history.render(conv)
-        system = build_system(self.soul, "\n\n".join(p for p in [fmt_mem(mems, self.trust, audience="private" if conv.startswith("private:") else "group"), hist] if p))
+        system = build_system(self.soul, "\n\n".join(
+            p for p in [self.self_block(),
+                        fmt_mem(mems, self.trust,
+                                audience="private" if conv.startswith("private:") else "group"),
+                        hist] if p))
         user = fmt_msgs([{"qq": qq, "nick": nick, "text": text}]) + \
             "\n\n他在跟你私聊。"
         # 私聊只有他，允许提他
@@ -1443,7 +1475,11 @@ class Companion:
         mems = self.mem.search(text, k=4, allow_private=True)
         hist = self.history.render(conv)
         system = build_system(
-            self.soul, "\n\n".join(p for p in [fmt_mem(mems, self.trust, audience="private" if conv.startswith("private:") else "group"), hist] if p))
+            self.soul, "\n\n".join(
+                p for p in [self.self_block(),
+                            fmt_mem(mems, self.trust,
+                                    audience="private" if conv.startswith("private:") else "group"),
+                            hist] if p))
         user = ("## 有人在群里 @ 你\n"
                 + item.get("nick") + "(" + item.get("qq") + "): " + text
                 + "\n\n直接回他一句。")
@@ -1471,7 +1507,11 @@ class Companion:
         hist = self.history.render(conv)
 
         system = build_system(
-            self.soul, "\n\n".join(p for p in [fmt_mem(mems, self.trust, audience="private" if conv.startswith("private:") else "group"), hist] if p))
+            self.soul, "\n\n".join(
+                p for p in [self.self_block(),
+                            fmt_mem(mems, self.trust,
+                                    audience="private" if conv.startswith("private:") else "group"),
+                            hist] if p))
         user = ("## 群里刚说的 " + str(len(batch)) + " 条\n" + convo +
                 "\n\n只输出 JSON，不要别的文字：\n"
                 '{"summary":"这10条在聊什么，一句话",'
@@ -1702,6 +1742,185 @@ class Companion:
         return None
 
 
+    def reflect_state_path(self) -> Path:
+        return DATA_DIR / "reflect.json"
+
+    def _last_reflect_day(self) -> str:
+        try:
+            d = json.loads(self.reflect_state_path().read_text(encoding="utf-8"))
+            return str(d.get("day") or "")
+        except Exception:
+            return ""
+
+    def _mark_reflected(self, day: str):
+        try:
+            self.reflect_state_path().parent.mkdir(parents=True, exist_ok=True)
+            self.reflect_state_path().write_text(
+                json.dumps({"day": day, "ts": time.time()}, ensure_ascii=False),
+                encoding="utf-8")
+        except Exception as e:
+            log("反思", "记录日期失败 " + type(e).__name__ + ": " + str(e)[:80])
+
+    def _current_slot(self, cg, slot: str) -> str:
+        """读该槽位当前值（投影现算，不缓存）。"""
+        try:
+            from md_cg import state_slots
+            for u in (state_slots.project(cg, subject=SELF_SUBJECT,
+                                          slot=SELF_SLOT_PREFIX + slot) or []):
+                if u.get("state") == "active" and u.get("value"):
+                    return str(u["value"])
+        except Exception as e:
+            log("反思", "读槽失败 " + type(e).__name__ + ": " + str(e)[:80])
+        return ""
+
+    def _set_self_slot(self, cg, slot: str, value: str, day: str) -> dict:
+        """把我现在的样子记进槽位。值没变就不记（append-only，别刷无意义的行）。"""
+        value = str(value or "").strip()
+        if not value:
+            return {"ok": False, "reason": "空"}
+        old = self._current_slot(cg, slot)
+        if old == value:
+            return {"ok": False, "reason": "未变"}
+        try:
+            from md_cg import state_events
+            state_events.append(cg, SELF_SUBJECT, SELF_SLOT_PREFIX + slot,
+                                old=old or None, new=value,
+                                evidence="来自 " + day + " 的真实对话",
+                                actor=SESSION)
+            return {"ok": True, "old": old, "new": value}
+        except Exception as e:
+            return {"ok": False, "error": type(e).__name__ + ": " + str(e)[:100]}
+
+    def self_block(self) -> str:
+        """当前自我状态 → 系统提示里的一段。她说话时一定带着，不靠检索撞运气。"""
+        cg = self.mem.cg()
+        if cg is None:
+            return ""
+        try:
+            from md_cg import state_slots
+            units = state_slots.project(cg, subject=SELF_SUBJECT) or []
+        except Exception:
+            return ""
+        rows = []
+        for u in units:
+            if u.get("state") != "active" or not u.get("value"):
+                continue
+            slot = str(u.get("slot") or "").replace(SELF_SLOT_PREFIX, "")
+            rows.append("- " + slot + "：" + str(u["value"])[:200])
+        if not rows:
+            return ""
+        return ("## 我现在的样子\n"
+                "这是我自己整理出来的，不是我本该如此：\n" + "\n".join(rows))
+
+    async def reflect_daily(self, force: bool = False) -> dict:
+        """每日自我整理：从当天真实对话里整理我自己的喜好、想做的事、
+        和群友的关系、以及界限。产出落 self 层并标常驻。
+
+        范围只到「我」，不是「群友说过什么」——那是夜间整理的事。
+        """
+        day = time.strftime("%Y-%m-%d", time.localtime())
+        if not force and self._last_reflect_day() == day:
+            return {"ok": False, "reason": "今日已整理"}
+
+        # 材料：当天群消息 + 与主人的私聊
+        today = [m for m in self.daylog
+                 if time.strftime("%Y-%m-%d", time.localtime(m.get("ts", 0))) == day]
+        rounds = (self.history.conv("private:" + OWNER_QQ).get("rounds") or [])[-40:]
+        if not today and not rounds:
+            return {"ok": False, "reason": "今天没有可整理的内容"}
+
+        lines = []
+        if today:
+            lines.append("## 今天群里")
+            lines += ["%s(%s): %s" % (m.get("nick"), m.get("qq"), m.get("text"))
+                      for m in today[-200:]]
+        if rounds:
+            lines.append("## 今天和主人私聊")
+            for u, r in rounds:
+                lines.append("他: " + str(u)[:200])
+                lines.append("我: " + str(r)[:200])
+        body = "\n".join(lines)
+
+        raw = self.llm.chat(self.soul.text(), REFLECT_PROMPT + body)
+        if raw.startswith("__ERR__"):
+            log("反思", "模型失败 " + raw[:100])
+            return {"ok": False, "reason": "模型失败"}
+        data = self.parse_json(raw)
+        if not data:
+            log("反思", "JSON 解析失败 " + raw[:120])
+            return {"ok": False, "reason": "解析失败"}
+
+        cg = self.mem.cg()
+        wrote = 0
+        for key, slot in SELF_SLOTS:
+            items = data.get(key) or []
+            if not isinstance(items, list):
+                continue
+            value = "；".join(str(x).strip() for x in items if str(x).strip())
+            if not value:
+                continue
+            res = self._set_self_slot(cg, slot, value, day)
+            if res.get("ok"):
+                wrote += 1
+                log("反思", slot + "：" + str(res.get("old") or "（空）")[:30]
+                    + " → " + value[:40])
+            elif res.get("error"):
+                log("反思", slot + " 未记 " + str(res["error"])[:80])
+
+        # 关系：和群友的当前感觉（同两人只留一条，relate 是覆写语义）
+        rels = 0
+        cg = self.mem.cg()
+        for item in (data.get("relations") or []):
+            if not isinstance(item, dict):
+                continue
+            qq = str(item.get("qq") or "").strip()
+            if not qq or qq == OWNER_QQ:
+                continue
+            try:
+                strength = float(item.get("strength") or 0.5)
+            except (TypeError, ValueError):
+                strength = 0.5
+            try:
+                out = cg.self_state_relate(
+                    "self:lingshu", "qq:" + qq, relation_type="peer",
+                    strength=max(0.0, min(1.0, strength)),
+                    note=str(item.get("note") or "")[:200])
+                if (out or {}).get("ok"):
+                    rels += 1
+            except Exception as e:
+                log("反思", "关系写入失败 " + type(e).__name__ + ": " + str(e)[:80])
+
+        # 刷新自我状态卡（把今天整理出的节点登记进重要引用）
+        card = {}
+        try:
+            card = cg.self_state_refresh(
+                important_refs=[],
+                dimensions={"time": day, "person": ["qq:" + str(i.get("qq"))
+                                                    for i in (data.get("relations") or [])
+                                                    if isinstance(i, dict) and i.get("qq")][:10]},
+                session=SESSION) or {}
+        except Exception as e:
+            log("反思", "状态卡刷新失败 " + type(e).__name__ + ": " + str(e)[:100])
+
+        self._mark_reflected(day)
+        log("反思", "%s → 自我 %d 条 · 关系 %d 条 · 卡 %s"
+            % (day, wrote, rels, "已刷新" if card else "未刷新"))
+        return {"ok": True, "day": day, "self_nodes": wrote, "relations": rels,
+                "card": bool(card)}
+
+
+async def reflect_worker(c):
+    """到点做一次每日自我整理；别的时间待命。"""
+    while True:
+        await asyncio.sleep(300)
+        try:
+            if time.localtime().tm_hour < REFLECT_HOUR:
+                continue
+            await c.reflect_daily()
+        except Exception as e:
+            log("反思失败", type(e).__name__ + ": " + str(e)[:120])
+
+
 async def sleep_worker(c):
     """睡眠期每 30 分钟整理一次；醒着时待命不动。"""
     while True:
@@ -1831,6 +2050,7 @@ async def main():
     asyncio.create_task(heartbeat(c))
     asyncio.create_task(at_worker(c))
     asyncio.create_task(sleep_worker(c))
+    asyncio.create_task(reflect_worker(c))
     try:
         await c.bot.run()
     finally:
