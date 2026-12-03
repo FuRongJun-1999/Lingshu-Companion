@@ -112,6 +112,17 @@ python companion/qq_bridge.py              # 常驻，连 OneBot
 
 对应关系：认知＝人设（`CONSTITUTION.md`）、价值＝`values.md`、想要＝`goals.md`、能做＝`can_do.md`、做过＝交互记录。
 
+## 记忆网关（一个入口）
+
+这一轮给模型看什么记忆，只由一个入口决定：`companion/context_gateway.py`。
+
+- 候选卡来自档案与认知图召回，每张带 `source` / `confidence` / `status`。
+- 网关做四件事：过滤（`sealed` / `quarantined` 不参与）、去重、排序（优先级 → 来源 → 可信度）、按预算整卡裁剪（`MEMORY_BUDGET`，默认 1000 字，不截半句）。
+- 输出一段 `memory_block` 加一份引用清单：谁被用了、谁被丢了、为什么丢。回看时能对上。
+- **人设、价值观、边界不走网关**——它们不是记忆卡，不能被"最近的记忆"改掉。
+
+结构思路参考合作方《AI 大脑：图书馆计划》（<https://github.com/YDNh22844/ai-brain-library>，大肥鱼开源许可 1.0，版权 缘定奈何 / Y.D.Nh）的「一个入口」与「证据优先」两条；代码是独立实现，没有复制其文件。
+
 ## 说话风格（防八股）
 
 AI 化的开场、总结腔和"永远承诺"会把她的语气冲淡。`companion/style_rules.py` 放了一组短规则（先给反应再解释、不说"作为 AI"、不承诺永远、不确定就说不确定、收尾不打包票），`persona.build_messages` 会把它拼进系统提示，排在动作约定之前。
