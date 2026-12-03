@@ -4,7 +4,7 @@
 # 功能名：说话提示词组装
 # 生效条件：memory.py 可读档案；llm.py 可用
 # 子功能：
-#   - 自我（灵魂文件，可选） + 角色（主播设定，始终保持）
+#   - 人格以灵魂文件为准；未配置时用 companion/CONSTITUTION.md 兜底（那是可缇的直播设定）
 #   - 注入观众档案摘要（限长，避免吃满上下文）
 #   - 注入当前情境（谁说的、什么类型）
 # 执行：
@@ -61,7 +61,9 @@ def _soul() -> str:
 
 
 SOUL = _soul()
-PERSONA = (SOUL + chr(10) + chr(10) + _constitution()).strip() if SOUL else _constitution()
+#: 人格以灵魂文件为准。CONSTITUTION.md 是另一个身份（可缇·直播）的设定，
+#: 只在没配灵魂文件时兜底，不叠在灵枢身上——否则两个人格会互相污染。
+PERSONA = SOUL if SOUL else _constitution()
 
 #: 防八股：给模型的说话规则（方向来自合作方教程《养鱼手册》）
 try:
