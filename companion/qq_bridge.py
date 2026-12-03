@@ -528,6 +528,40 @@ class Trust:
             self._index_person(nid, nick, qq)
         return ok
 
+    def sync_person_branch(self) -> int:
+        """把库里所有 person 叶重新挂回枝索引，补漏、去重。返回成员数。
+
+        叶被建了却没进枝，树就断了——这里以叶为准重建指针表。
+        """
+        written = 0
+        try:
+            cg = self.memory.cg()
+            if cg is None:
+                return 0
+            root = Path(self.memory.root)
+            members = {}
+            for f in root.rglob("person_qq_*.md"):
+                nid = f.stem
+                qq = nid[len("person_qq_"):]
+                t = f.read_text(encoding="utf-8", errors="replace")
+                m = re.search(r"^#\s*功能名：群友\s*(.+?)\s*的人物节点", t, re.M)
+                nick = m.group(1).strip() if m else qq
+                members[nid] = "- " + nid + "    " + nick + "(" + qq + ")"
+            body = ("# 功能名：人物树 · 群友枝索引\n"
+                    "# 生效条件：要认群里某个人、或想知道记下了谁时\n"
+                    "# 子功能：枝是类别，叶是群友人物节点的指针，正文不在枝里；只收值得记的人\n"
+                    "# 执行：note_person 写人时自动登记；叶比枝多时以叶为准重建\n"
+                    "# 验证方式：读回可检索，指针 id 在库内可解析\n"
+                    "# 不适用条件：不替人下判断，不登记已拉黑的人\n"
+                    "\n## 成员\n")
+            body += "\n".join(members[k] for k in sorted(members))
+            if self.memory.write(node_id=PERSON_BRANCH, content=body,
+                                 tags=list(PERSON_BRANCH_TAGS)):
+                written = len(members)
+        except Exception as e:
+            log("人物树", "同步异常 " + type(e).__name__ + ": " + str(e)[:120])
+        return written
+
     def _index_person(self, nid: str, nick: str, qq: str):
         """把这个人登记进「人物树 · 群友枝」的枝索引；枝里只存指针。"""
         try:

@@ -217,3 +217,31 @@ def test_person_node_is_a_leaf_of_the_person_tree():
     assert "person_qq_333" in branch["content"]
     assert "话短带刺" not in branch["content"]
     assert "枝索引" in branch["tags"]
+
+def test_branch_sync_covers_every_leaf(tmp_path, monkeypatch):
+    """叶在枝里必须都能找到；孤儿叶说明树断了。"""
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    m = q.Memory(str(lib))
+    m.cg()
+
+    class T(q.Trust):
+        def __init__(self):
+            self.memory = m
+            self.data = {}
+            self.path = tmp_path / "trust.json"
+
+    t = T()
+    t.note_person("111", "话少", {"nick": "甲", "count": 3, "days": ["d"]})
+    t.note_person("222", "爱问", {"nick": "乙", "count": 5, "days": ["d"]})
+    n = t.sync_person_branch()
+    assert n == 2
+
+    cg = m.cg()
+    branch = cg.get(q.PERSON_BRANCH)["content"]
+    assert "person_qq_111" in branch and "person_qq_222" in branch
+    # 枝里不存正文
+    assert "话少" not in branch and "爱问" not in branch
+    # 全部指针可解析
+    ids = [ln.split()[1] for ln in branch.splitlines() if ln.startswith("- person_qq_")]
+    assert all(cg.get(i) for i in ids)
