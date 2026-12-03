@@ -85,6 +85,9 @@ PROVIDER = {
     "key_ref": "AI_API_KEY",
 }
 
+#: 思考档：none / low / medium / high。低档够用，且不至于把正文挤空。
+LLM_EFFORT = str((_CFG.get("llm") or {}).get("reasoningEffort") or "low").strip().lower()
+
 GROUP_WINDOW = 10          # 满 10 条整理一次
 FLUSH_SECONDS = 90         # 或 90 秒没满 10 条也整理（先到先触发）
 GROUP_CTX_RECENT = 4
@@ -643,7 +646,7 @@ class LLM:
             self._client = httpx.Client(**kwargs)
         return self._client
 
-    def chat(self, system: str, user: str) -> str:
+    def chat(self, system: str, user: str, effort: str | None = None) -> str:
         body = {
             "model": PROVIDER["model"],
             "messages": [
@@ -652,9 +655,10 @@ class LLM:
             ],
             "temperature": 0.8,
             "max_tokens": 400,
-            # 这个模型默认先输出思维链，会把 content 挤成 null；
-            # 实测 reasoning_effort=none 才能直接拿到正文（2 token / 1.5s）
-            "reasoning_effort": "none",
+            # 这个模型默认先输出思维链，会把 content 挤成 null。
+            # 现在允许给一点思考预算（config 的 llm.reasoningEffort，默认 low）；
+            # 若正文仍被挤空，会自动退回 none 再要一次，保证拿到的永远是正文而不是思维链。
+            "reasoning_effort": effort or LLM_EFFORT,
         }
         try:
             r = self._c().post(PROVIDER["base_url"] + "/chat/completions",
@@ -665,10 +669,15 @@ class LLM:
             d = r.json()
             msg = (d.get("choices") or [{}])[0].get("message") or {}
             txt = msg.get("content")
-            if not txt:
-                # content 被推理挤空时退回 reasoning 尾部，不让调用方拿到空串
-                txt = msg.get("reasoning") or ""
-            return str(txt).strip()
+            if txt:
+                return str(txt).strip()
+            used = effort or LLM_EFFORT
+            if used != "none":
+                # 开了思考但正文被挤空：退回 none 再要一次，别把思维链当回答发出去
+                log("LLM", "思考档 " + used + " 挤空正文，退回 none 重试")
+                return self.chat(system, user, effort="none")
+            # none 仍然空，才退回 reasoning 尾部，避免调用方拿到空串
+            return str(msg.get("reasoning") or "").strip()
         except Exception as e:
             return "__ERR__ " + type(e).__name__ + ": " + str(e)[:120]
 

@@ -10,6 +10,9 @@
   "ownerName": "主人",
   "ownerRefs": ["我主人", "主人他", "群主"],
   "selfQQ": "",
+  "llm": {
+    "reasoningEffort": "low"
+  },
   "body": {
     "enabled": true,
     "bridge": "http://127.0.0.1:8789",
