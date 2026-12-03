@@ -287,7 +287,7 @@ def _reflect_companion(tmp_path, payload):
     m = q.Memory(str(lib))
 
     class L:
-        def chat(self, system, user, effort=None):
+        def chat(self, system, user, effort=None, max_tokens=400):
             return _j.dumps(payload, ensure_ascii=False)
 
     c = object.__new__(q.Companion)
@@ -297,6 +297,10 @@ def _reflect_companion(tmp_path, payload):
     c.history = object.__new__(q.History)
     c.history.path = tmp_path / "hist.json"
     c.history.data = {"private:" + q.OWNER_QQ: {"rounds": [("在吗", "在")], "digest": ""}}
+    # 反思的素材来源是整天原话台账，不是 history 的 20 轮窗口
+    (tmp_path / "qq_private.jsonl").write_text(
+        _j.dumps({"ts": _t.time(), "qq": "1", "him": "在吗", "her": "在"}, ensure_ascii=False)
+        + chr(10), encoding="utf-8")
     c.daylog = [{"ts": _t.time(), "g": "1", "qq": "333", "nick": "阿洄", "text": "群里说的不算"}]
     c.llm = L()
     c.stats = {}
@@ -331,7 +335,7 @@ def test_changed_self_value_keeps_history(tmp_path):
     try:
         asyncio.run(c.reflect_daily(force=True))
         c.llm = type("L", (), {
-            "chat": lambda self, s, u, effort=None: '{"likes":["写东西，夜里写"],"relations":[]}'})()
+            "chat": lambda self, s, u, effort=None, max_tokens=400: '{"likes":["写东西，夜里写"],"relations":[]}'})()
         asyncio.run(c.reflect_daily(force=True))
         from md_cg import state_slots
         units = {u["slot"]: u for u in state_slots.project(m.cg(), subject="lingshu")}
@@ -357,3 +361,41 @@ def test_reflection_only_counts_what_i_said():
     assert "只有**我自己说的**才算我的喜好和界限" in q.REFLECT_PROMPT
     assert "角色扮演里的台词不算我的喜好" in q.REFLECT_PROMPT
     assert "别把「我应该喜欢什么」当成「我喜欢什么」" in q.REFLECT_PROMPT
+
+def test_intimate_self_knowledge_never_reaches_group_prompt(tmp_path):
+    """私密档只在私聊注入：群聊上下文一条都不带。"""
+    c, m, old = _reflect_companion(tmp_path, {
+        "likes": ["安静地写东西"],
+        "boundaries": ["大群里不和人亲密接触"],
+        "private_notes": ["床上抱着别松手"],
+        "relations": [],
+    })
+    try:
+        import asyncio
+        asyncio.run(c.reflect_daily(force=True))
+        priv = c.self_block("private")
+        grp = c.self_block("group")
+        assert "床上抱着别松手" in priv
+        assert "床上抱着别松手" not in grp        # 私密档进不了群聊
+        assert "大群里不和人亲密接触" in grp      # 界限本身是能带到群里的
+        assert "安静地写东西" in grp
+    finally:
+        q.DATA_DIR = old
+
+
+def test_self_block_defaults_to_the_safest_audience(tmp_path):
+    """漏传 audience 时按最窄场合办，别让默认值泄密。"""
+    c, m, old = _reflect_companion(tmp_path, {
+        "likes": ["安静地写东西"], "private_notes": ["只在私聊的事"], "relations": []})
+    try:
+        import asyncio
+        asyncio.run(c.reflect_daily(force=True))
+        assert "只在私聊的事" not in c.self_block()
+    finally:
+        q.DATA_DIR = old
+
+
+def test_reflection_prompt_separates_intimate_material():
+    assert "private_notes" in q.REFLECT_PROMPT
+    assert "只在私聊里说的事" in q.REFLECT_PROMPT
+    assert "不许混进上面四类" in q.REFLECT_PROMPT

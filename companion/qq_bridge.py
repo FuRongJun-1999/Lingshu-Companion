@@ -903,7 +903,8 @@ REFLECT_PROMPT = """下面是今天**我和主人的私聊**。只看这些，�
 "dislikes":["什么让我不舒服、觉得奇怪"],
 "wants":["我想做的事"],
 "boundaries":["我不做的事、我的界限"],
-"relations":[{"qq":"号","nick":"昵称","note":"我和他现在的感觉","strength":0.5}]}
+"relations":[{"qq":"号","nick":"昵称","note":"我和他现在的感觉","strength":0.5}],
+"private_notes":["只在私聊里说的事，尤其是身体/亲密的"]}
 
 规矩：
 1. 只写这些对话里**真有的**，写不出来就给空数组——别补、别推测、别把「我应该喜欢什么」当成「我喜欢什么」。
@@ -912,7 +913,12 @@ REFLECT_PROMPT = """下面是今天**我和主人的私聊**。只看这些，�
 4. 一次观察够不上「喜好」就写进 wants 或直接不写，别硬凑。
 5. relations 写我在私聊里谈到过的人（谈起来是什么感觉）；没谈到就给空数组。strength 拿不准给 0.5。
 6. **群聊里说过的话一律不算**：群里她在接梗、在演、在附和，那不是她对自己的认定。
+7. 凡是**身体、亲密、只有你和主人之间的事**，一律放进 private_notes，不许混进上面四类——
+   上面四类是能带到任何场合的，private_notes 只在私聊里看得到。
 """
+
+#: 只在私聊注入的自我槽位（含身体/亲密内容），群聊上下文一条不带
+PRIVATE_SLOT_PREFIX = "私密:"
 
 
 def consolidation_prompt(convo: str) -> str:
@@ -1262,7 +1268,9 @@ class Companion:
         self.soul = Soul(SOUL_PATH)
         self.mem = Memory(LIB_ROOT)
         self.trust = Trust(TRUST_PATH, self.mem)
-        self.history = History(Path(__file__).with_name("data") / "qq_history.json")
+        # 路径单点：与信任表同落 DATA_DIR。原写作 Path(__file__).with_name("data")，
+        # 导致历史在仓库内、信任在 dataDir，两个 qq_history.json 并存且互相看不见。
+        self.history = History(DATA_DIR / "qq_history.json")
         self.group_allow = load_group_whitelist()   # 空集 = 不限制
         self.at_queue = deque()    # 被 @ 的消息，单独排队回复，不混入 10 条批次
         self.daylog = deque(maxlen=2000)   # 当天原始群消息，供夜间整理
@@ -1336,13 +1344,69 @@ class Companion:
             self.stats["errors"] += 1
             log("错误", type(e).__name__ + ": " + str(e)[:150])
 
+    def log_private(self, qq: str, text: str, reply: str):
+        """私聊原话台账（append-only）。history 只留 20 轮、记忆节点截断 60 字，
+        都不足以支撑「一整天」的自我整理——所以原话单独落一份，按天切片。
+        """
+        try:
+            p = DATA_DIR / "qq_private.jsonl"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with open(p, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"ts": time.time(), "qq": str(qq),
+                                    "him": str(text or ""), "her": str(reply or "")},
+                                   ensure_ascii=False) + chr(10))
+        except Exception as e:
+            log("私聊", "台账写入失败 " + type(e).__name__ + ": " + str(e)[:80])
+
+    def private_material(self, day: str) -> list:
+        """取某天私聊材料（原话优先）。"""
+        out = []
+        p = DATA_DIR / "qq_private.jsonl"
+        if p.exists():
+            try:
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            r = json.loads(line)
+                        except Exception:
+                            continue
+                        if time.strftime("%Y-%m-%d", time.localtime(r.get("ts", 0))) != day:
+                            continue
+                        out.append("他: " + str(r.get("him") or "")[:400])
+                        out.append("我: " + str(r.get("her") or "")[:400])
+            except Exception as e:
+                log("反思", "读私聊台账失败 " + type(e).__name__ + ": " + str(e)[:80])
+        if out:
+            return out
+        # 旧数据：从记忆节点按 id 内时间戳还原（内容是 60 字截断版）
+        try:
+            root = Path(self.mem.root)
+            tail = str(OWNER_QQ)[-4:]
+            for f in sorted(root.rglob("qq_priv_*_" + tail + ".md")):
+                m = re.match(r"qq_priv_([0-9]+)_", f.stem)
+                if not m:
+                    continue
+                if time.strftime("%Y-%m-%d", time.localtime(int(m.group(1)))) != day:
+                    continue
+                body = f.read_text(encoding="utf-8", errors="replace").split("---", 2)[-1]
+                mm = re.search("^#" + chr(92) + "s*子功能：(.+)$", body, re.M)
+                if mm:
+                    out.append(mm.group(1).strip())
+        except Exception as e:
+            log("反思", "回溯旧私聊失败 " + type(e).__name__ + ": " + str(e)[:80])
+        return out
+
     async def handle_private(self, ev, qq: str, nick: str):
         text = msg_text(ev.get("message"))
         conv = "private:" + qq
         mems = self.mem.search(text, k=4, allow_private=True)
         hist = self.history.render(conv)
         system = build_system(self.soul, "\n\n".join(
-            p for p in [self.self_block(),
+            p for p in [self.self_block(
+                            "private" if conv.startswith("private:") else "group"),
                         fmt_mem(mems, self.trust,
                                 audience="private" if conv.startswith("private:") else "group"),
                         hist] if p))
@@ -1364,6 +1428,7 @@ class Companion:
         if not res.get("ok"):
             log("记忆", "私聊未落库 " + str(res.get("verdict") or res.get("error"))[:80])
         self.history.add(conv, text, reply)
+        self.log_private(qq, text, reply)
         await self.maybe_compress(conv)
         log("私聊", nick + " → " + reply[:40])
 
@@ -1478,7 +1543,8 @@ class Companion:
         hist = self.history.render(conv)
         system = build_system(
             self.soul, "\n\n".join(
-                p for p in [self.self_block(),
+                p for p in [self.self_block(
+                                "private" if conv.startswith("private:") else "group"),
                             fmt_mem(mems, self.trust,
                                     audience="private" if conv.startswith("private:") else "group"),
                             hist] if p))
@@ -1510,7 +1576,8 @@ class Companion:
 
         system = build_system(
             self.soul, "\n\n".join(
-                p for p in [self.self_block(),
+                p for p in [self.self_block(
+                                "private" if conv.startswith("private:") else "group"),
                             fmt_mem(mems, self.trust,
                                     audience="private" if conv.startswith("private:") else "group"),
                             hist] if p))
@@ -1793,8 +1860,12 @@ class Companion:
         except Exception as e:
             return {"ok": False, "error": type(e).__name__ + ": " + str(e)[:100]}
 
-    def self_block(self) -> str:
-        """当前自我状态 → 系统提示里的一段。她说话时一定带着，不靠检索撞运气。"""
+    def self_block(self, audience: str = "group") -> str:
+        """当前自我状态 → 系统提示里的一段。她说话时一定带着，不靠检索撞运气。
+
+        audience 缺省 "group" 是**故意保守**：漏传时按最窄的场合办，
+        别让私密档因为一个默认值泄漏进群聊上下文。
+        """
         cg = self.mem.cg()
         if cg is None:
             return ""
@@ -1807,7 +1878,11 @@ class Companion:
         for u in units:
             if u.get("state") != "active" or not u.get("value"):
                 continue
-            slot = str(u.get("slot") or "").replace(SELF_SLOT_PREFIX, "")
+            raw = str(u.get("slot") or "")
+            # 私密档只在私聊注入：群聊上下文一条都不带（说了会被拦，但也不该让它进提示）
+            if audience != "private" and PRIVATE_SLOT_PREFIX in raw:
+                continue
+            slot = raw.replace(PRIVATE_SLOT_PREFIX, "（只在私聊）").replace(SELF_SLOT_PREFIX, "")
             rows.append("- " + slot + "：" + str(u["value"])[:200])
         if not rows:
             return ""
@@ -1824,16 +1899,11 @@ class Companion:
         if not force and self._last_reflect_day() == day:
             return {"ok": False, "reason": "今日已整理"}
 
-        # 材料**只有私聊**：群聊里她在接梗、演角色、附和，那些不是她对自己的认定。
-        rounds = (self.history.conv("private:" + OWNER_QQ).get("rounds") or [])[-60:]
-        if not rounds:
+        # 材料**只有私聊**，且取**整天原话**——history 只留 20 轮窗口，不够。
+        lines = self.private_material(day)
+        if not lines:
             return {"ok": False, "reason": "今天私聊没有可整理的内容"}
-
-        lines = ["## 今天和主人私聊"]
-        for u, r in rounds:
-            lines.append("他: " + str(u)[:200])
-            lines.append("我: " + str(r)[:200])
-        body = "\n".join(lines)
+        body = "## 今天和主人私聊" + chr(10) + chr(10).join(lines)
 
         raw = self.llm.chat(self.soul.text(), REFLECT_PROMPT + body, max_tokens=1500)
         if raw.startswith("__ERR__"):
@@ -1846,6 +1916,11 @@ class Companion:
 
         cg = self.mem.cg()
         wrote = 0
+        priv = [str(x).strip() for x in (data.get("private_notes") or []) if str(x).strip()]
+        if priv:
+            r = self._set_self_slot(cg, PRIVATE_SLOT_PREFIX + "记录",
+                                    "；".join(priv), day)
+            wrote += 1 if r.get("ok") else 0
         for key, slot in SELF_SLOTS:
             items = data.get(key) or []
             if not isinstance(items, list):
