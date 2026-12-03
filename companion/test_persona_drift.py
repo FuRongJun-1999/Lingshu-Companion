@@ -296,8 +296,8 @@ def _reflect_companion(tmp_path, payload):
     c.trust = q.Trust(tmp_path / "trust.json", m)
     c.history = object.__new__(q.History)
     c.history.path = tmp_path / "hist.json"
-    c.history.data = {"conv": {"rounds": [("在吗", "在")], "digest": ""}}
-    c.daylog = [{"ts": _t.time(), "g": "1", "qq": "333", "nick": "阿洄", "text": "在"}]
+    c.history.data = {"private:" + q.OWNER_QQ: {"rounds": [("在吗", "在")], "digest": ""}}
+    c.daylog = [{"ts": _t.time(), "g": "1", "qq": "333", "nick": "阿洄", "text": "群里说的不算"}]
     c.llm = L()
     c.stats = {}
     old = q.DATA_DIR

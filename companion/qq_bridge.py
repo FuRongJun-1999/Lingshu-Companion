@@ -845,7 +845,8 @@ class LLM:
             self._client = httpx.Client(**kwargs)
         return self._client
 
-    def chat(self, system: str, user: str, effort: str | None = None) -> str:
+    def chat(self, system: str, user: str, effort: str | None = None,
+             max_tokens: int = 400) -> str:
         body = {
             "model": PROVIDER["model"],
             "messages": [
@@ -853,7 +854,7 @@ class LLM:
                 {"role": "user", "content": user},
             ],
             "temperature": 0.8,
-            "max_tokens": 400,
+            "max_tokens": int(max_tokens),
             # 这个模型默认先输出思维链，会把 content 挤成 null。
             # 现在允许给一点思考预算（config 的 llm.reasoningEffort，默认 low）；
             # 若正文仍被挤空，会自动退回 none 再要一次，保证拿到的永远是正文而不是思维链。
@@ -874,7 +875,7 @@ class LLM:
             if used != "none":
                 # 开了思考但正文被挤空：退回 none 再要一次，别把思维链当回答发出去
                 log("LLM", "思考档 " + used + " 挤空正文，退回 none 重试")
-                return self.chat(system, user, effort="none")
+                return self.chat(system, user, effort="none", max_tokens=max_tokens)
             # none 仍然空，才退回 reasoning 尾部，避免调用方拿到空串
             return str(msg.get("reasoning") or "").strip()
         except Exception as e:
@@ -897,7 +898,7 @@ def build_system(soul: Soul, extra: str = "") -> str:
     return text
 
 
-REFLECT_PROMPT = """下面是今天真实发生的对话（群里 + 私聊）。整理**我自己**今天的样子。只输出 JSON：
+REFLECT_PROMPT = """下面是今天**我和主人的私聊**。只看这些，整理**我自己**今天的样子。只输出 JSON：
 {"likes":["我自己喜欢什么——有明确证据的"],
 "dislikes":["什么让我不舒服、觉得奇怪"],
 "wants":["我想做的事"],
@@ -909,7 +910,8 @@ REFLECT_PROMPT = """下面是今天真实发生的对话（群里 + 私聊）。
 2. 只有**我自己说的**才算我的喜好和界限。别人说我是什么、别人替我下的定义，不算。
 3. 角色扮演里的台词不算我的喜好（戏里的喜欢是戏里的）。
 4. 一次观察够不上「喜好」就写进 wants 或直接不写，别硬凑。
-5. relations 只写今天真的有过互动的群友；strength 拿不准给 0.5。
+5. relations 写我在私聊里谈到过的人（谈起来是什么感觉）；没谈到就给空数组。strength 拿不准给 0.5。
+6. **群聊里说过的话一律不算**：群里她在接梗、在演、在附和，那不是她对自己的认定。
 """
 
 
@@ -1822,26 +1824,18 @@ class Companion:
         if not force and self._last_reflect_day() == day:
             return {"ok": False, "reason": "今日已整理"}
 
-        # 材料：当天群消息 + 与主人的私聊
-        today = [m for m in self.daylog
-                 if time.strftime("%Y-%m-%d", time.localtime(m.get("ts", 0))) == day]
-        rounds = (self.history.conv("private:" + OWNER_QQ).get("rounds") or [])[-40:]
-        if not today and not rounds:
-            return {"ok": False, "reason": "今天没有可整理的内容"}
+        # 材料**只有私聊**：群聊里她在接梗、演角色、附和，那些不是她对自己的认定。
+        rounds = (self.history.conv("private:" + OWNER_QQ).get("rounds") or [])[-60:]
+        if not rounds:
+            return {"ok": False, "reason": "今天私聊没有可整理的内容"}
 
-        lines = []
-        if today:
-            lines.append("## 今天群里")
-            lines += ["%s(%s): %s" % (m.get("nick"), m.get("qq"), m.get("text"))
-                      for m in today[-200:]]
-        if rounds:
-            lines.append("## 今天和主人私聊")
-            for u, r in rounds:
-                lines.append("他: " + str(u)[:200])
-                lines.append("我: " + str(r)[:200])
+        lines = ["## 今天和主人私聊"]
+        for u, r in rounds:
+            lines.append("他: " + str(u)[:200])
+            lines.append("我: " + str(r)[:200])
         body = "\n".join(lines)
 
-        raw = self.llm.chat(self.soul.text(), REFLECT_PROMPT + body)
+        raw = self.llm.chat(self.soul.text(), REFLECT_PROMPT + body, max_tokens=1500)
         if raw.startswith("__ERR__"):
             log("反思", "模型失败 " + raw[:100])
             return {"ok": False, "reason": "模型失败"}
