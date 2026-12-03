@@ -37,6 +37,12 @@ def _constitution() -> str:
 
 PERSONA = _constitution()
 
+#: 防八股：给模型的说话规则（方向来自合作方教程《养鱼手册》）
+try:
+    from style_rules import STYLE_RULES
+except Exception:
+    STYLE_RULES = ""
+
 #: 演出标记约定（与 marks.py 的词表配套）
 STAGE_RULE = """## 动作与心情怎么写
 
@@ -130,7 +136,10 @@ def build_messages(
     pkind: str = "misc",
     recent: list[str] | None = None,
 ) -> list[dict]:
-    sys_parts = [PERSONA, STAGE_RULE]
+    sys_parts = [PERSONA]
+    if STYLE_RULES:
+        sys_parts.append(STYLE_RULES)
+    sys_parts.append(STAGE_RULE)
     vocab = _vocab_block()
     if vocab:
         sys_parts.append(vocab)

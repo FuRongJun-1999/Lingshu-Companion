@@ -283,6 +283,14 @@ def speak(
                     if chosen_llm is not None:
                         kinds = split_by_kind(mks)
                         acts = list(kinds["pose"]) + acts_for_expr(kinds["expr"])
+                        # 只记录不拦截：出现 AI 腔时留痕，便于回看提示是否需要调
+                        try:
+                            from style_rules import flags as _style_flags
+                            _hits = _style_flags(chosen_llm.text)
+                            if _hits:
+                                print("  [八股] " + "、".join(_hits), flush=True)
+                        except Exception:
+                            pass
                         return Reply(
                             chosen_llm.text,
                             acts or _pose_dicts(ACTS.get(pkind, ["挑眉"])),
