@@ -399,3 +399,5 @@ def test_reflection_prompt_separates_intimate_material():
     assert "private_notes" in q.REFLECT_PROMPT
     assert "只在私聊里说的事" in q.REFLECT_PROMPT
     assert "不许混进上面四类" in q.REFLECT_PROMPT
+    assert "凡描述身体反应或身体感受的内容，一律归 private_notes" in q.REFLECT_PROMPT
+    assert "likes 只收非身体层面的偏好" in q.REFLECT_PROMPT
