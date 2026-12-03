@@ -125,3 +125,47 @@ def test_worth_remembering_empty_when_all_irrelevant():
     trust = FakeTrust({"2": {"state": "observe", "score": 0.3}})
     batch = [{"qq": "2", "text": "无关闲聊", "at_me": False}]
     assert q.worth_remembering(batch, trust) == []
+
+def test_importance_comes_from_the_algorithm(monkeypatch):
+    """重要度不许自己编：没给 hint 就走启发式，写出分数与来源。"""
+    recorded = {}
+
+    class FakeCG:
+        def add(self, **kw):
+            recorded.update(kw)
+            return "x"
+        def flush(self):
+            pass
+
+    class FakeMod:
+        @staticmethod
+        def assess(cg, content, **kw):
+            return {"importance": {"score": 0.731, "from": "heuristic"}}
+
+    m = object.__new__(q.Memory)
+    m._cg = FakeCG()
+    m._err = ""
+    fake_forgetting = FakeMod()
+    import sys as _sys
+    monkeypatch.setitem(_sys.modules, "md_cg.forgetting", fake_forgetting)
+    assert m.write("n1", "# 子功能：测试", ["t"]) is True
+    assert recorded["importance"] == 0.731
+    assert recorded["importance_source"] == "heuristic"
+
+
+def test_explicit_importance_is_treated_as_hint():
+    recorded = {}
+
+    class FakeCG:
+        def add(self, **kw):
+            recorded.update(kw)
+            return "x"
+        def flush(self):
+            pass
+
+    m = object.__new__(q.Memory)
+    m._cg = FakeCG()
+    m._err = ""
+    m.write("n2", "# 子功能：测试", ["t"], importance=0.9)
+    assert recorded["importance"] == 0.9
+    assert recorded["importance_source"] == "hint"

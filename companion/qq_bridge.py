@@ -292,14 +292,35 @@ class Memory:
         self.cg()
         return self._err
 
-    def write(self, node_id: str, content: str, tags, importance=0.5) -> bool:
+    def write(self, node_id: str, content: str, tags, importance=None,
+              role: str = "user") -> bool:
+        """写一条记忆。
+
+        importance=None → 交给灵枢的启发式算分（novelty + 来源权重 + 信息量），
+        这里不自己编数字；显式给值才当 hint（用于「我认定这条特别重要」）。
+        """
         cg = self.cg()
         if cg is None:
             return False
         try:
+            score, source = None, None
+            try:
+                from md_cg import forgetting
+                vd = forgetting.assess(cg, content, layer="contextual", role=role,
+                                       verification_basis="data",
+                                       importance_hint=importance)
+                imp = vd.get("importance") or {}
+                score, source = imp.get("score"), imp.get("from")
+            except Exception:
+                # 算法不可用就按默认落，不让写入失败
+                pass
+            kw = {}
+            if score is not None:
+                kw["importance"] = score
+            if source:
+                kw["importance_source"] = source
             cg.add(node_id=node_id, content=content, layer="contextual",
-                   tags=list(tags), importance=importance,
-                   verification_basis="data", session=SESSION)
+                   tags=list(tags), verification_basis="data", session=SESSION, **kw)
             cg.flush()
             return True
         except Exception as e:
@@ -479,7 +500,7 @@ class Trust:
                      "# 验证方式：互动 " + str(rec.get("count")) + " 次 / "
                      + str(len(rec.get("days") or [])) + " 天\n"
                      "# 不适用条件：拉黑后不再注入"),
-            tags=["qq", "person", "人物树"], importance=0.6)
+            tags=["qq", "person", "人物树"], )
 
     def blacklist(self, qq: str, reason: str):
         rec = self.get(qq)
@@ -495,7 +516,7 @@ class Trust:
                      "# 执行：收到消息先查黑名单，命中即丢弃\n"
                      "# 验证方式：黑名单命中计数\n"
                      "# 不适用条件：无"),
-            tags=["qq", "blacklist"], importance=0.8)
+            tags=["qq", "blacklist"], )
 
 
     def bump_privacy(self, qq: str, reason: str = ""):
@@ -1142,7 +1163,7 @@ class Companion:
                      "# 子功能：他说「" + text[:60] + "」，她答「" + reply[:60] + "」\n"
                      "# 执行：私聊路径\n# 验证方式：已发送\n"
                      "# 不适用条件：非主人不发"),
-            tags=["qq", "private", "diary"], importance=0.6)
+            tags=["qq", "private", "diary"], )
         self.history.add(conv, text, reply)
         await self.maybe_compress(conv)
         log("私聊", nick + " → " + reply[:40])
@@ -1306,7 +1327,7 @@ class Companion:
                 tags=["qq", "group", "群摘要"] + [
                     "src:qq:" + q for q in sorted({
                         str(m.get("qq") or "") for m in worth if m.get("qq")})],
-                importance=0.4)
+                )
             self.stats["summaries"] += 1
 
         for item in (data.get("friend") or []):
@@ -1429,7 +1450,7 @@ class Companion:
                          "# 执行：睡眠期每 " + str(SLEEP_CONSOLIDATE_MIN) + " 分钟整理一次\n"
                          "# 验证方式：来自 " + str(len(batch)) + " 条原始消息\n"
                          "# 不适用条件：只写记录里真有的，不推测"),
-                tags=["qq", "夜间整理", key], importance=0.55)
+                tags=["qq", "夜间整理", key])
             if ok:
                 wrote += 1
             else:
