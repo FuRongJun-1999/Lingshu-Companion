@@ -14,8 +14,9 @@ def test_consolidation_prompt_labels_inbound_only_evidence():
 def test_consolidation_persistence_has_no_self_likes_category():
     plans = q.consolidation_items({"likes": ["喜欢妈妈"]})
     keys = [key for key, _, _ in plans]
-    assert keys == ["impressions", "promises", "topics"]
+    assert keys == ["impressions", "promises"]
     assert "likes" not in keys
+    assert "topics" not in keys
 
 
 def test_roleplay_boundary_is_part_of_qq_system_prompt(tmp_path):
@@ -107,3 +108,20 @@ def test_private_chat_labels_group_material_instead_of_dropping():
     assert "甲说她喜欢妈妈" in block
     assert "群友说的" in block
     assert "未达标" in block
+
+def test_worth_remembering_drops_strangers_and_keeps_at_me():
+    trust = FakeTrust({"1": {"state": "friend", "score": 0.9}})
+    batch = [
+        {"qq": "1", "text": "可信群友说话", "at_me": False},
+        {"qq": "2", "text": "陌生人闲聊", "at_me": False},
+        {"qq": "3", "text": "有人 @ 她", "at_me": True},
+    ]
+    kept = q.worth_remembering(batch, trust)
+    assert [m["qq"] for m in kept] == ["1", "3"]
+    assert "陌生人闲聊" not in str(kept)
+
+
+def test_worth_remembering_empty_when_all_irrelevant():
+    trust = FakeTrust({"2": {"state": "observe", "score": 0.3}})
+    batch = [{"qq": "2", "text": "无关闲聊", "at_me": False}]
+    assert q.worth_remembering(batch, trust) == []
