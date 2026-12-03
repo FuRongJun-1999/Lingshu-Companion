@@ -99,6 +99,18 @@ python companion/qq_bridge.py              # 常驻，连 OneBot
 - **凭据各存各的**：插件在 `~/.bili-ai/`，本仓在 `config/secrets.json`，互不读取。
 - **自检**：`curl http://127.0.0.1:8796/health` 看计数；插件的 `node tools/bili.mjs deps` 里「生物钟」一项只有在 DSH 插件宿主跑起来后才会变绿。
 
+## 人设的五块（自我简报）
+
+除了人设本身，说话层还会读几份本地文件，拼成「自我简报」：**价值观 / 想要什么 / 能做什么**，加上**最近说过的话**。
+
+- 文件放 `config/persona/`：`values.md`、`goals.md`、`can_do.md`（示例见同名 `.example.md`）。这几份是个人内容，默认不进仓库。
+- 价值观写**判断依据**，不写资料——判据是「这条能不能让她在没见过的情况下做出选择」。
+- 「能做什么」只写已经实现的，不写选项表；写没做的会让她吹牛。
+- 「最近说过」从 `data/interactions/` 最近一份记录里取她自己那几句。
+- 缺哪份就跳过哪份，不编；全部缺失时这一块不出现。
+
+对应关系：认知＝人设（`CONSTITUTION.md`）、价值＝`values.md`、想要＝`goals.md`、能做＝`can_do.md`、做过＝交互记录。
+
 ## 说话风格（防八股）
 
 AI 化的开场、总结腔和"永远承诺"会把她的语气冲淡。`companion/style_rules.py` 放了一组短规则（先给反应再解释、不说"作为 AI"、不承诺永远、不确定就说不确定、收尾不打包票），`persona.build_messages` 会把它拼进系统提示，排在动作约定之前。

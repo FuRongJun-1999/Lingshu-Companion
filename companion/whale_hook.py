@@ -154,10 +154,11 @@ def make_handler(notifier: Notifier, token: str = TOKEN):
                 return self._json({"ok": False, "error": "bad length"}, 400)
             if length <= 0 or length > BODY_LIMIT:
                 return self._json({"ok": False, "error": "bad length"}, 400)
+            # 先按长度读完再判类型：带着未读的请求体直接回 415，客户端会看到连接被重置
+            raw = self.rfile.read(length)
             ctype = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if ctype != "application/json":
                 return self._json({"ok": False, "error": "application/json required"}, 415)
-            raw = self.rfile.read(length)
             try:
                 payload = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
