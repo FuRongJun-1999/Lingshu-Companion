@@ -1,0 +1,19 @@
+{
+  "_note": "复制成 config/qq.local.json 使用；该文件不进仓库。缺这个文件时 qq_bridge 用内置默认值。",
+  "onebotConfig": "",
+  "soul": "",
+  "credentials": "",
+  "memoryLib": "",
+  "memoryRepo": "",
+  "dataDir": "data/qq",
+  "ownerQQ": "",
+  "ownerName": "主人",
+  "ownerRefs": ["我主人", "主人他", "群主"],
+  "selfQQ": "",
+  "body": {
+    "enabled": true,
+    "bridge": "http://127.0.0.1:8789",
+    "speakPrivate": true,
+    "speakGroup": false
+  }
+}

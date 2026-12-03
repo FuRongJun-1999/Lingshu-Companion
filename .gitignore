@@ -1,6 +1,7 @@
 # 个人配置与密钥
 config.local.json
 config/secrets.json
+config/qq.local.json
 .env
 
 # 运行时数据（对话记录、观众档案）
