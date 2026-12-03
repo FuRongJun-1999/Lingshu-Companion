@@ -265,12 +265,18 @@ class Soul:
 
 # ─────────────────────────── 记忆 ───────────────────────────
 class Memory:
-    """伴侣库：只读写 mdcg-companion，不碰工作库。"""
+    """伴侣库：只读写 mdcg-companion，不碰工作库。
+
+    写入走引擎的主动遗忘闸门（MdCGOS.remember_gated）：ACCEPT 落盘 / MERGE 并入
+    既有 / DROP 丢弃并留痕 / DEFER 进审核队列。重要度算分、去重、保护位全部由
+    引擎判定——这里不自己算分、不自己合并，避免把引擎判据简化掉。
+    """
 
     def __init__(self, root: Path):
         self.root = str(root)
         self._cg = None
         self._err = ""
+        self.last_verdict = None
 
     def cg(self):
         if self._cg is not None:
@@ -278,8 +284,8 @@ class Memory:
         if str(REPO_ROOT) not in sys.path:
             sys.path.insert(0, str(REPO_ROOT))
         try:
-            from md_cg import MdCG
-            self._cg = MdCG(self.root, autoflush=1)
+            from md_cg.mdcos import MdCGOS
+            self._cg = MdCGOS(self.root, autoflush=1, actor=SESSION)
         except Exception as e:
             self._err = type(e).__name__ + ": " + str(e)
             self._cg = None
@@ -293,39 +299,81 @@ class Memory:
         return self._err
 
     def write(self, node_id: str, content: str, tags, importance=None,
-              role: str = "user") -> bool:
-        """写一条记忆。
+              role: str = "user") -> dict:
+        """经闸门写一条记忆，返回裁决结果。
 
-        importance=None → 交给灵枢的启发式算分（novelty + 来源权重 + 信息量），
-        这里不自己编数字；显式给值才当 hint（用于「我认定这条特别重要」）。
+        importance=None 时不传 hint，由引擎启发式算分（新意+来源+信息量）；
+        显式给值才作 hint（引擎按重要性保护，且只认显式声明）。
+        返回 {"ok":bool, "verdict":str, "detail":dict}：ok 仅当 ACCEPT 且已落盘。
         """
         cg = self.cg()
         if cg is None:
-            return False
+            return {"ok": False, "verdict": "", "error": self._err or "库不可用"}
+        kw = {"tags": list(tags), "verification_basis": "data",
+              "session": SESSION, "role": role}
+        if importance is not None:
+            kw["importance_hint"] = float(importance)
         try:
-            score, source = None, None
-            try:
-                from md_cg import forgetting
-                vd = forgetting.assess(cg, content, layer="contextual", role=role,
-                                       verification_basis="data",
-                                       importance_hint=importance)
-                imp = vd.get("importance") or {}
-                score, source = imp.get("score"), imp.get("from")
-            except Exception:
-                # 算法不可用就按默认落，不让写入失败
-                pass
-            kw = {}
-            if score is not None:
-                kw["importance"] = score
-            if source:
-                kw["importance_source"] = source
-            cg.add(node_id=node_id, content=content, layer="contextual",
-                   tags=list(tags), verification_basis="data", session=SESSION, **kw)
+            vd = cg.remember_gated(node_id, content, layer="contextual", **kw)
             cg.flush()
-            return True
+            self.last_verdict = vd
+            verdict = str(vd.get("verdict") or "")
+            ok = verdict == "ACCEPT" and bool(vd.get("written"))
+            return {"ok": ok, "verdict": verdict, "detail": vd}
         except Exception as e:
             self._err = type(e).__name__ + ": " + str(e)
-            return False
+            return {"ok": False, "verdict": "", "error": self._err}
+
+    def write_index(self, node_id: str, content: str, tags) -> dict:
+        """写**派生索引**（人物树枝索引这类「从叶重新生成」的结构）。
+
+        它不属于「记忆」——记忆要过遗忘闸门（重要度/去重/丢弃），
+        索引是可重算的结构，过闸门反而会被判 CONFIRM 拒写。
+        但写入仍走 cg.add，层闸与保护闸照旧生效（受保护节点仍会被拦）。
+        """
+        cg = self.cg()
+        if cg is None:
+            return {"ok": False, "error": self._err or "库不可用"}
+        try:
+            cg.add(node_id=node_id, content=content, layer="contextual",
+                   tags=list(tags), verification_basis="data", session=SESSION)
+            cg.flush()
+            return {"ok": True, "verdict": "INDEX"}
+        except Exception as e:
+            self._err = type(e).__name__ + ": " + str(e)
+            return {"ok": False, "error": self._err}
+
+    def merge_into(self, node_id: str, content: str) -> dict:
+        """把一条新观察并进既有节点。
+
+        走 forgetting.reinforce → aggregate_line：只追加目标正文还没有的行，
+        不截断、不改旧值、重复写入零追加（引擎为 B3/#323/#347 修出来的口径）。
+        """
+        cg = self.cg()
+        if cg is None:
+            return {"ok": False, "error": self._err or "库不可用"}
+        try:
+            from md_cg import forgetting
+            out = forgetting.reinforce(cg, node_id, content=content,
+                                       session=SESSION, actor=SESSION)
+            cg.flush()
+            return {"ok": bool(out), "detail": out}
+        except Exception as e:
+            self._err = type(e).__name__ + ": " + str(e)
+            return {"ok": False, "error": self._err}
+
+    def get(self, node_id: str):
+        cg = self.cg()
+        if cg is None:
+            return None
+        try:
+            return cg.get(node_id)
+        except Exception as e:
+            self._err = type(e).__name__ + ": " + str(e)
+            return None
+
+    def exists(self, node_id: str) -> bool:
+        return self.get(node_id) is not None
 
     def search(self, query: str, k: int = 4, allow_private: bool = False):
         cg = self.cg()
@@ -375,8 +423,9 @@ class Trust:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(self.data, ensure_ascii=False, indent=2),
                                  encoding="utf-8")
-        except Exception:
-            pass
+        except Exception as e:
+            # 信任表写不进去等于信任状态丢失——必须留痕，不许静默
+            log("信任", "保存失败 " + type(e).__name__ + ": " + str(e)[:100])
 
     def get(self, qq: str) -> dict:
         rec = self.data.get(qq)
@@ -493,40 +542,42 @@ class Trust:
         self._save()
         self.note_person(qq, reason, rec)
 
-    def note_person(self, qq: str, note: str, rec: dict = None):
-        """更新人物树里这个人的叶：一人一条，印象合并，不新建节点。
+    def note_person(self, qq: str, note: str, rec: dict = None) -> dict:
+        """更新人物树里这个人的叶：一人一条。
 
+        - 首次：经闸门建叶（remember_gated，重要度由引擎算）。
+        - 之后：走 forgetting.reinforce 把新观察追加成聚合行——旧内容一条不丢，
+          重复观察零追加（聚合行口径由引擎维护，本处不另写合并逻辑）。
         群友不是自我，所以挂在「人物树」下当叶，不是当枝。
         """
         rec = rec if isinstance(rec, dict) else self.get(qq)
         nid = "person_qq_" + str(qq)
-        old = ""
-        try:
-            cg = self.memory.cg()
-            node = cg.get(nid) if cg is not None else None
-            body = (node or {}).get("content") or ""
-            m = re.search(r"^#\s*子功能：(.+)$", body, re.M)
-            if m:
-                old = m.group(1).strip()
-        except Exception:
-            old = ""
-        merged = merge_impression(old, str(note or "").strip())
-        if not merged:
-            return
+        note = str(note or "").strip()
+        if not note:
+            return {"ok": False, "reason": "空观察"}
         nick = str(rec.get("nick") or qq)
-        ok = self.memory.write(
+
+        if self.memory.exists(nid):
+            res = self.memory.merge_into(nid, "# 子功能：" + note)
+            if res.get("ok"):
+                self._index_person(nid, nick, qq)
+            return res
+
+        # 模板要**精简**：引擎的重复检测只看六要素的「值」（payload 剥掉标签），
+        # 值里塞同一套长套话会让两个不同的人被判近重复（实测：长模板 dup=0.85 → CONFIRM 拒写；
+        # 精简后 0.53 → ACCEPT）。所以这里每个字段只留这人自己的最短事实。
+        res = self.memory.write(
             node_id=nid,
-            content=("# 功能名：群友 " + nick + " 的人物节点\n"
-                     "# 生效条件：QQ " + str(qq) + " 在群里说话时注入\n"
-                     "# 子功能：" + merged + "\n"
-                     "# 执行：信任达标或夜间整理时更新，一人一条\n"
-                     "# 验证方式：互动 " + str(rec.get("count")) + " 次 / "
-                     + str(len(rec.get("days") or [])) + " 天\n"
-                     "# 不适用条件：拉黑后不再注入"),
+            content=("# 功能名：群友 " + nick + "\n"
+                     "# 生效条件：QQ " + str(qq) + "\n"
+                     "# 子功能：" + note + "\n"
+                     "# 执行：并入\n"
+                     "# 验证方式：互动 " + str(rec.get("count")) + " 次\n"
+                     "# 不适用条件：拉黑 " + str(qq)),
             tags=["qq", "person", "人物树"])
-        if ok:
+        if res.get("ok"):
             self._index_person(nid, nick, qq)
-        return ok
+        return res
 
     def sync_person_branch(self) -> int:
         """把库里所有 person 叶重新挂回枝索引，补漏、去重。返回成员数。
@@ -555,9 +606,16 @@ class Trust:
                     "# 不适用条件：不替人下判断，不登记已拉黑的人\n"
                     "\n## 成员\n")
             body += "\n".join(members[k] for k in sorted(members))
-            if self.memory.write(node_id=PERSON_BRANCH, content=body,
-                                 tags=list(PERSON_BRANCH_TAGS)):
+            old_node = self.memory.get(PERSON_BRANCH)
+            old_body = (old_node or {}).get("content") or ""
+            if old_body.strip() == body.strip():
+                return len(members)          # 没变就不写，免得每轮都改盘
+            res = self.memory.write_index(node_id=PERSON_BRANCH, content=body,
+                                          tags=list(PERSON_BRANCH_TAGS))
+            if res.get("ok"):
                 written = len(members)
+            else:
+                log("人物树", "枝索引未落库 " + str(res.get("error"))[:120])
         except Exception as e:
             log("人物树", "同步异常 " + type(e).__name__ + ": " + str(e)[:120])
         return written
@@ -584,9 +642,10 @@ class Trust:
                         "# 验证方式：读回可检索，指针 id 在库内可解析\n"
                         "# 不适用条件：不替人下判断，不登记已拉黑的人\n"
                         "\n## 成员\n" + line)
-            if not self.memory.write(node_id=PERSON_BRANCH, content=body,
-                                    tags=list(PERSON_BRANCH_TAGS)):
-                log("人物树", "枝索引写入失败: " + self.memory.error()[:120])
+            res = self.memory.write_index(node_id=PERSON_BRANCH, content=body,
+                                          tags=list(PERSON_BRANCH_TAGS))
+            if not res.get("ok"):
+                log("人物树", "枝索引未落库 " + str(res.get("error"))[:120])
         except Exception as e:
             log("人物树", "枝索引异常 " + type(e).__name__ + ": " + str(e)[:120])
 
@@ -659,8 +718,8 @@ class History:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(self.data, ensure_ascii=False),
                                  encoding="utf-8")
-        except Exception:
-            pass
+        except Exception as e:
+            log("历史", "保存失败 " + type(e).__name__ + ": " + str(e)[:100])
 
     def conv(self, key: str) -> dict:
         rec = self.data.get(key)
@@ -840,9 +899,11 @@ def consolidation_items(data: dict) -> list[tuple[str, str, object]]:
     ]
 
 
-#: 群友材料进上下文的信任门槛。不够就是不够——不作为参考，不是标一下继续用。
-TRUST_MIN_SCORE = 0.5
-TRUST_OK_STATES = ("friend",)
+#: 能不能用这个人说的话——用引擎自己的三态机判定，不另设分数线。
+#: observe→friend 由 Trust.promote_if_ready 把关（互动次数/天数/无失约/无探隐私），
+#: friend→blacklisted 由 blacklist() 把关。这条分类就是引擎的信任判据，
+#: 不在此之上再加一个自造的 score 阈值。
+TRUSTED_STATE = "friend"
 
 
 def trust_view(trust, qq: str) -> tuple:
@@ -867,15 +928,9 @@ def trust_view(trust, qq: str) -> tuple:
         return ("已拉黑", False)
     if state == "suspect":
         return ("可疑", False)
-    if state in TRUST_OK_STATES:
+    if state == TRUSTED_STATE:
         return ("可信", True)
-    try:
-        score = rec.get("score")
-        if score is not None and float(score) >= TRUST_MIN_SCORE:
-            return ("观察中·达标", True)
-    except (TypeError, ValueError):
-        pass
-    return ("观察中·未达标", False)
+    return ("观察中", False)
 
 
 def mem_sources(item) -> tuple:
@@ -910,24 +965,6 @@ def worth_remembering(batch, trust, keep_at: bool = True):
 #: 人物树：群友枝的枝索引节点 id。树靠 tags 认，不靠固定文件。
 PERSON_BRANCH = "person_branch_group"
 PERSON_BRANCH_TAGS = ["qq", "person", "人物树", "枝索引"]
-
-
-def merge_impression(old: str, new: str, keep: int = 3) -> str:
-    """把一条新观察并进某个人的既有印象：去重、保序、只留最近 keep 条。"""
-    parts = []
-    for chunk in (old or "").split("；"):
-        s = chunk.strip()
-        if s and s not in parts:
-            parts.append(s)
-    for chunk in (new or "").split("；"):
-        s = chunk.strip()
-        if not s:
-            continue
-        if s in parts:
-            # 重复观察不算新证据，挪到末尾表示「最近又见到」
-            parts.remove(s)
-        parts.append(s)
-    return "；".join(parts[-keep:])
 
 
 def fmt_mem(items, trust=None, audience: str = "group") -> str:
@@ -1024,8 +1061,8 @@ class OneBot:
             return
         try:
             asyncio.get_running_loop().run_in_executor(None, self.on_speak, text, kind)
-        except Exception:
-            pass
+        except Exception as e:
+            log("形象", "派发失败 " + type(e).__name__ + ": " + str(e)[:80])
 
     async def run(self):
         import websockets
@@ -1268,13 +1305,15 @@ class Companion:
             self.stats["blocked"] = self.stats.get("blocked", 0) + 1
             return
         await self.bot.send_private(qq, reply)
-        self.mem.write(
+        res = self.mem.write(
             node_id="qq_priv_" + str(int(time.time())) + "_" + qq[-4:],
             content=("# 功能名：私聊对话\n# 生效条件：对象 " + qq + "\n"
                      "# 子功能：他说「" + text[:60] + "」，她答「" + reply[:60] + "」\n"
                      "# 执行：私聊路径\n# 验证方式：已发送\n"
                      "# 不适用条件：非主人不发"),
-            tags=["qq", "private", "diary"], )
+            tags=["qq", "private", "diary"])
+        if not res.get("ok"):
+            log("记忆", "私聊未落库 " + str(res.get("verdict") or res.get("error"))[:80])
         self.history.add(conv, text, reply)
         await self.maybe_compress(conv)
         log("私聊", nick + " → " + reply[:40])
@@ -1360,6 +1399,27 @@ class Companion:
         state = self.trust.bump_privacy(qq, "、".join(hits[:3]))
         log("隐私", qq + " 提及「" + "、".join(hits[:3]) + "」→ " + state)
 
+    def note_forgotten(self, group: str, batch, why: str):
+        """写入端丢弃留痕：走引擎的 forgetting.log，落 _forgetting.jsonl。
+
+        写入口的四种裁决由引擎自己记（ACCEPT/MERGE/DROP/DEFER）；
+        这一处是桥的**廉价预筛**（不值得整理就不调模型），丢弃也要可查。
+        """
+        cg = self.mem.cg()
+        if cg is None:
+            return
+        try:
+            from md_cg import forgetting
+            forgetting.log(cg, {
+                "t": time.time(), "node_id": "qq_group_" + str(group), "layer": "contextual",
+                "verdict": "DROP", "reason": "bridge_prefilter:" + str(why)[:60],
+                "actor": SESSION, "session": SESSION,
+                "content_chars": sum(len(str(m.get("text") or "")) for m in (batch or [])),
+                "kept_in": "_forgetting.jsonl",
+            })
+        except Exception as e:
+            log("遗忘", "留痕失败 " + type(e).__name__ + ": " + str(e)[:100])
+
     async def handle_at(self, item: dict):
         """群里有人 @ 她：立刻回，不受 3 次/分限制，也不占 10 条批次。"""
         g = item["g"]
@@ -1425,9 +1485,10 @@ class Companion:
         if not worth:
             self.stats["forgotten_batch"] = self.stats.get("forgotten_batch", 0) + 1
             log("遗忘", "群 " + g[-4:] + " 这批没值得记的，不落库")
+            self.note_forgotten(g, batch, "无@无可信者")
             summary = ""
         if summary and worth:
-            self.mem.write(
+            res = self.mem.write(
                 node_id="qq_group_" + str(int(time.time())) + "_" + g[-4:],
                 content=("# 功能名：群 " + g + " 的 10 条摘要\n"
                          "# 生效条件：群 " + g + " 说话时参考\n"
@@ -1439,7 +1500,10 @@ class Companion:
                     "src:qq:" + q for q in sorted({
                         str(m.get("qq") or "") for m in worth if m.get("qq")})],
                 )
-            self.stats["summaries"] += 1
+            if res.get("ok"):
+                self.stats["summaries"] += 1
+            else:
+                log("记忆", "群摘要未落库 " + str(res.get("verdict") or res.get("error"))[:80])
 
         for item in (data.get("friend") or []):
             q = str((item or {}).get("qq") or "").strip()
@@ -1558,7 +1622,7 @@ class Companion:
             rec = self.trust.get(q)
             if item.get("nick"):
                 rec["nick"] = str(item.get("nick"))[:40]
-            if self.note_person(q, note, rec):
+            if (self.note_person(q, note, rec) or {}).get("ok"):
                 wrote += 1
 
         # 约定 → 单独节点（跨时段累计，按人可查）
@@ -1569,7 +1633,7 @@ class Companion:
             what = str(item.get("what") or "").strip()
             if not q or not what:
                 continue
-            ok = self.mem.write(
+            res = self.mem.write(
                 node_id="promise_%s_%s" % (q, stamp),
                 content=("# 功能名：群里的约定\n"
                          "# 生效条件：聊到这个人和他答应的事时参考\n"
@@ -1578,8 +1642,10 @@ class Companion:
                          "# 验证方式：来自 " + str(len(batch)) + " 条原始消息\n"
                          "# 不适用条件：只写记录里真有的，不推测是否兑现"),
                 tags=["qq", "约定", "src:qq:" + q])
-            if ok:
+            if res.get("ok"):
                 wrote += 1
+            else:
+                log("夜间整理", "约定未落库 " + q + ": " + str(res.get("verdict") or res.get("error"))[:80])
         # 约定兑现 → 信任加分；失约 → 减分。只算「答应她本人」的那些
         for it in (data.get("to_me") or []):
             if not isinstance(it, dict):

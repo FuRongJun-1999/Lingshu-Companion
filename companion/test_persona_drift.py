@@ -107,7 +107,7 @@ def test_private_chat_labels_group_material_instead_of_dropping():
     block = q.fmt_mem(items, trust, audience="private")
     assert "甲说她喜欢妈妈" in block
     assert "群友说的" in block
-    assert "未达标" in block
+    assert "观察中" in block
 
 def test_worth_remembering_drops_strangers_and_keeps_at_me():
     trust = FakeTrust({"1": {"state": "friend", "score": 0.9}})
@@ -126,64 +126,63 @@ def test_worth_remembering_empty_when_all_irrelevant():
     batch = [{"qq": "2", "text": "无关闲聊", "at_me": False}]
     assert q.worth_remembering(batch, trust) == []
 
-def test_importance_comes_from_the_algorithm(monkeypatch):
-    """重要度不许自己编：没给 hint 就走启发式，写出分数与来源。"""
-    recorded = {}
+def test_write_goes_through_the_engine_gate():
+    """写入必须经 remember_gated，不许自己算分后 add。"""
+    calls = {}
 
     class FakeCG:
-        def add(self, **kw):
-            recorded.update(kw)
-            return "x"
-        def flush(self):
-            pass
-
-    class FakeMod:
-        @staticmethod
-        def assess(cg, content, **kw):
-            return {"importance": {"score": 0.731, "from": "heuristic"}}
-
-    m = object.__new__(q.Memory)
-    m._cg = FakeCG()
-    m._err = ""
-    fake_forgetting = FakeMod()
-    import sys as _sys
-    monkeypatch.setitem(_sys.modules, "md_cg.forgetting", fake_forgetting)
-    assert m.write("n1", "# 子功能：测试", ["t"]) is True
-    assert recorded["importance"] == 0.731
-    assert recorded["importance_source"] == "heuristic"
-
-
-def test_explicit_importance_is_treated_as_hint():
-    recorded = {}
-
-    class FakeCG:
-        def add(self, **kw):
-            recorded.update(kw)
-            return "x"
+        def remember_gated(self, node_id, content, layer="contextual", **kw):
+            calls["node"] = node_id
+            calls["kw"] = kw
+            return {"verdict": "ACCEPT", "node_id": node_id, "written": True}
         def flush(self):
             pass
 
     m = object.__new__(q.Memory)
     m._cg = FakeCG()
     m._err = ""
-    m.write("n2", "# 子功能：测试", ["t"], importance=0.9)
-    assert recorded["importance"] == 0.9
-    assert recorded["importance_source"] == "hint"
-
-def test_impression_merges_instead_of_duplicating():
-    old = "话短带刺；专挑验证环节"
-    new = "专挑验证环节；把场面钉住"
-    merged = q.merge_impression(old, new)
-    assert merged.count("专挑验证环节") == 1
-    assert "把场面钉住" in merged
-    assert "话短带刺" in merged
+    res = m.write("n1", "# 子功能：测试", ["t"])
+    assert res["ok"] is True and res["verdict"] == "ACCEPT"
+    # 默认不传 hint：重要度由引擎算
+    assert "importance_hint" not in calls["kw"]
+    assert calls["kw"]["session"] == q.SESSION
 
 
-def test_impression_keeps_only_recent_three():
-    old = "一；二；三"
-    merged = q.merge_impression(old, "四", keep=3)
-    assert "一" not in merged
-    assert merged.endswith("四")
+def test_write_returns_not_ok_when_gate_refuses():
+    class FakeCG:
+        def remember_gated(self, *a, **k):
+            return {"verdict": "DROP", "gate": {"reason": "低熵噪音"}}
+        def flush(self):
+            pass
+
+    m = object.__new__(q.Memory)
+    m._cg = FakeCG()
+    m._err = ""
+    res = m.write("n2", "# 子功能：噪声", ["t"])
+    assert res["ok"] is False and res["verdict"] == "DROP"
+
+
+def test_person_update_uses_engine_merge_not_handwritten():
+    """已存在的人走 reinforce（聚合行），不走自写的丢历史合并。"""
+    seen = {}
+
+    class FakeMemory:
+        def exists(self, nid):
+            return True
+        def merge_into(self, nid, content):
+            seen["nid"], seen["content"] = nid, content
+            return {"ok": True}
+        def write(self, **kw):
+            raise AssertionError("已存在的人不该再走新建")
+
+    t = object.__new__(q.Trust)
+    t.memory = FakeMemory()
+    t.data = {"333": {"nick": "阿洄"}}
+    t._index_person = lambda *a, **k: None
+    res = t.note_person("333", "把场面钉住", {"nick": "阿洄"})
+    assert res["ok"] is True
+    assert seen["nid"] == "person_qq_333"
+    assert "把场面钉住" in seen["content"]
 
 
 def test_person_node_is_a_leaf_of_the_person_tree():
@@ -194,10 +193,14 @@ def test_person_node_is_a_leaf_of_the_person_tree():
             return written.get(nid)
         def flush(self):
             pass
-        def add(self, **kw):
-            written[kw["node_id"]] = {"content": kw["content"],
-                                      "tags": kw["tags"], "frontmatter": {}}
-            return kw["node_id"]
+        def remember_gated(self, node_id, content, layer="contextual", **kw):
+            written[node_id] = {"content": content, "tags": kw.get("tags"),
+                                "frontmatter": {}}
+            return {"verdict": "ACCEPT", "node_id": node_id, "written": node_id}
+        def add(self, node_id, content, layer="contextual", **kw):
+            written[node_id] = {"content": content, "tags": kw.get("tags"),
+                                "frontmatter": {}}
+            return node_id
         def search(self, *a, **k):
             return []
 
@@ -208,7 +211,7 @@ def test_person_node_is_a_leaf_of_the_person_tree():
     t = object.__new__(q.Trust)          # note_person 长在 Trust 上：它持有 memory
     t.memory = m
     t.data = {"333": rec}
-    assert t.note_person("333", "话短带刺", rec) is True
+    assert t.note_person("333", "话短带刺", rec)["ok"] is True
     leaf = written["person_qq_333"]
     assert "人物树" in leaf["tags"]
     assert "话短带刺" in leaf["content"]
