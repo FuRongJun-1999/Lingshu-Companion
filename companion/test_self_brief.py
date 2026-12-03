@@ -23,6 +23,8 @@ def test_sections_from_files(tmp_path, monkeypatch):
     assert "我现在想要什么" in brief and "把直播撑下去" in brief
     assert "我能做什么" not in brief  # 没写就没有
     assert "你在乎什么" not in brief and "她在乎什么" not in brief
+    # 文件自带的标题不该重复出现
+    assert brief.count("我在乎什么") == 1
 
 
 def test_missing_everything_is_empty(tmp_path, monkeypatch):

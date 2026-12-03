@@ -7,10 +7,10 @@
 #   - 自我认知：来自 CONSTITUTION.md（已由 persona 注入），这里不重复
 #   - 价值观：config/persona/values.md
 #   - 想要什么：config/persona/goals.md
-#   - 能做什么：config/persona/can_do.md（只写已实现的能力，不写选项表）
+#   - 能做什么：config/persona/can_do.md（只写已实现的，不写选项表）
 #   - 做过什么：data/interactions 最近若干条（运行时数据，不进仓库）
 # 执行：build_brief() → 拼进系统提示
-# 验证方式：test_self_brief.py —— 有文件就出块、缺文件就跳过、总量受控
+# 验证方式：test_self_brief.py —— 有文件就出块、缺文件就跳过、总量受控、第一人称
 # 不适用条件：
 #   - 文件缺失时静默跳过，不编造；没写过就是没写过
 #   - 只读本机文件，不联网、不查认知图（进程可能没有 cg 权限）
@@ -39,11 +39,16 @@ _SPEAKER_RE = re.compile(r"^\*\*(.+?)\*\*\s*[：:]\s*(.*)$")
 
 
 def _read(path: Path, limit: int = 600) -> str:
+    """读一节正文；文件自带的标题行丢掉，避免和简报小标题重复。"""
     try:
         text = path.read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):
         return ""
-    return text[:limit]
+    lines = text.splitlines()
+    while lines and (not lines[0].strip() or lines[0].lstrip().startswith("#")):
+        lines.pop(0)
+    body = "\n".join(lines).strip()
+    return body[:limit]
 
 
 def recent_said(limit: int = HISTORY_LIMIT) -> list[str]:
