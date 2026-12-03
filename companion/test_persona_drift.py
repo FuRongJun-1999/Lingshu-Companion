@@ -169,3 +169,51 @@ def test_explicit_importance_is_treated_as_hint():
     m.write("n2", "# 子功能：测试", ["t"], importance=0.9)
     assert recorded["importance"] == 0.9
     assert recorded["importance_source"] == "hint"
+
+def test_impression_merges_instead_of_duplicating():
+    old = "话短带刺；专挑验证环节"
+    new = "专挑验证环节；把场面钉住"
+    merged = q.merge_impression(old, new)
+    assert merged.count("专挑验证环节") == 1
+    assert "把场面钉住" in merged
+    assert "话短带刺" in merged
+
+
+def test_impression_keeps_only_recent_three():
+    old = "一；二；三"
+    merged = q.merge_impression(old, "四", keep=3)
+    assert "一" not in merged
+    assert merged.endswith("四")
+
+
+def test_person_node_is_a_leaf_of_the_person_tree():
+    written = {}
+
+    class CG:
+        def get(self, nid):
+            return written.get(nid)
+        def flush(self):
+            pass
+        def add(self, **kw):
+            written[kw["node_id"]] = {"content": kw["content"],
+                                      "tags": kw["tags"], "frontmatter": {}}
+            return kw["node_id"]
+        def search(self, *a, **k):
+            return []
+
+    m = object.__new__(q.Memory)
+    m._cg = CG()
+    m._err = ""
+    rec = {"nick": "阿洄", "count": 10, "days": ["d1"]}
+    t = object.__new__(q.Trust)          # note_person 长在 Trust 上：它持有 memory
+    t.memory = m
+    t.data = {"333": rec}
+    assert t.note_person("333", "话短带刺", rec) is True
+    leaf = written["person_qq_333"]
+    assert "人物树" in leaf["tags"]
+    assert "话短带刺" in leaf["content"]
+    # 枝索引只存指针，不存正文
+    branch = written[q.PERSON_BRANCH]
+    assert "person_qq_333" in branch["content"]
+    assert "话短带刺" not in branch["content"]
+    assert "枝索引" in branch["tags"]

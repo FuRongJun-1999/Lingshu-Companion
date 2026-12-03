@@ -491,16 +491,70 @@ class Trust:
         rec["score"] = max(float(rec.get("score", 0.3)), 0.7)
         rec["reason"] = reason
         self._save()
-        self.memory.write(
-            node_id="person_qq_" + qq,
-            content=("# 功能名：群友 " + str(rec.get("nick") or qq) + " 的人物节点\n"
-                     "# 生效条件：QQ " + qq + " 在群里说话时注入\n"
-                     "# 子功能：她自己判定值得记的人；理由 " + reason + "\n"
-                     "# 执行：信任达标时建立\n"
+        self.note_person(qq, reason, rec)
+
+    def note_person(self, qq: str, note: str, rec: dict = None):
+        """更新人物树里这个人的叶：一人一条，印象合并，不新建节点。
+
+        群友不是自我，所以挂在「人物树」下当叶，不是当枝。
+        """
+        rec = rec if isinstance(rec, dict) else self.get(qq)
+        nid = "person_qq_" + str(qq)
+        old = ""
+        try:
+            cg = self.memory.cg()
+            node = cg.get(nid) if cg is not None else None
+            body = (node or {}).get("content") or ""
+            m = re.search(r"^#\s*子功能：(.+)$", body, re.M)
+            if m:
+                old = m.group(1).strip()
+        except Exception:
+            old = ""
+        merged = merge_impression(old, str(note or "").strip())
+        if not merged:
+            return
+        nick = str(rec.get("nick") or qq)
+        ok = self.memory.write(
+            node_id=nid,
+            content=("# 功能名：群友 " + nick + " 的人物节点\n"
+                     "# 生效条件：QQ " + str(qq) + " 在群里说话时注入\n"
+                     "# 子功能：" + merged + "\n"
+                     "# 执行：信任达标或夜间整理时更新，一人一条\n"
                      "# 验证方式：互动 " + str(rec.get("count")) + " 次 / "
                      + str(len(rec.get("days") or [])) + " 天\n"
                      "# 不适用条件：拉黑后不再注入"),
-            tags=["qq", "person", "人物树"], )
+            tags=["qq", "person", "人物树"])
+        if ok:
+            self._index_person(nid, nick, qq)
+        return ok
+
+    def _index_person(self, nid: str, nick: str, qq: str):
+        """把这个人登记进「人物树 · 群友枝」的枝索引；枝里只存指针。"""
+        try:
+            cg = self.memory.cg()
+            if cg is None:
+                return
+            node = cg.get(PERSON_BRANCH)
+            body = (node or {}).get("content") or ""
+            line = "- " + nid + "    " + str(nick) + "(" + str(qq) + ")"
+            if nid in body:
+                return
+            if body:
+                body = body.rstrip() + "\n" + line
+            else:
+                # CCG 要素行冒号后不能为空（issue #669）：摘要写单行，成员列表放正文
+                body = ("# 功能名：人物树 · 群友枝索引\n"
+                        "# 生效条件：要认群里某个人、或想知道记下了谁时\n"
+                        "# 子功能：枝是类别，叶是群友人物节点的指针，正文不在枝里；只收值得记的人\n"
+                        "# 执行：note_person 写人时自动登记\n"
+                        "# 验证方式：读回可检索，指针 id 在库内可解析\n"
+                        "# 不适用条件：不替人下判断，不登记已拉黑的人\n"
+                        "\n## 成员\n" + line)
+            if not self.memory.write(node_id=PERSON_BRANCH, content=body,
+                                    tags=list(PERSON_BRANCH_TAGS)):
+                log("人物树", "枝索引写入失败: " + self.memory.error()[:120])
+        except Exception as e:
+            log("人物树", "枝索引异常 " + type(e).__name__ + ": " + str(e)[:120])
 
     def blacklist(self, qq: str, reason: str):
         rec = self.get(qq)
@@ -817,6 +871,29 @@ def worth_remembering(batch, trust, keep_at: bool = True):
         if ok:
             keep.append(m)
     return keep
+
+
+#: 人物树：群友枝的枝索引节点 id。树靠 tags 认，不靠固定文件。
+PERSON_BRANCH = "person_branch_group"
+PERSON_BRANCH_TAGS = ["qq", "person", "人物树", "枝索引"]
+
+
+def merge_impression(old: str, new: str, keep: int = 3) -> str:
+    """把一条新观察并进某个人的既有印象：去重、保序、只留最近 keep 条。"""
+    parts = []
+    for chunk in (old or "").split("；"):
+        s = chunk.strip()
+        if s and s not in parts:
+            parts.append(s)
+    for chunk in (new or "").split("；"):
+        s = chunk.strip()
+        if not s:
+            continue
+        if s in parts:
+            # 重复观察不算新证据，挪到末尾表示「最近又见到」
+            parts.remove(s)
+        parts.append(s)
+    return "；".join(parts[-keep:])
 
 
 def fmt_mem(items, trust=None, audience: str = "group") -> str:
@@ -1435,26 +1512,40 @@ class Companion:
 
         stamp = str(int(now))
         wrote = 0
-        plans = consolidation_items(data)
-        for key, title, fmt in plans:
-            items = data.get(key) or []
-            if not items:
+
+        # 印象 → 人物树的叶：一人一条，合并更新，不再每次新建一堆节点
+        for item in (data.get("impressions") or []):
+            if not isinstance(item, dict):
                 continue
-            # CCG 编译器要求「# 键：值」同在一行，值换行会被判空串并拒绝
-            body = "；".join(fmt(x) for x in items if x)
+            q = str(item.get("qq") or "").strip()
+            note = str(item.get("note") or "").strip()
+            if not q or not note:
+                continue
+            rec = self.trust.get(q)
+            if item.get("nick"):
+                rec["nick"] = str(item.get("nick"))[:40]
+            if self.note_person(q, note, rec):
+                wrote += 1
+
+        # 约定 → 单独节点（跨时段累计，按人可查）
+        for item in (data.get("promises") or []):
+            if not isinstance(item, dict):
+                continue
+            q = str(item.get("qq") or "").strip()
+            what = str(item.get("what") or "").strip()
+            if not q or not what:
+                continue
             ok = self.mem.write(
-                node_id="night_%s_%s" % (stamp, key),
-                content=("# 功能名：夜间整理 · " + title + "\n"
-                         "# 生效条件：群里再聊到相关人或话题时参考\n"
-                         "# 子功能：" + body[:1200] + "\n"
-                         "# 执行：睡眠期每 " + str(SLEEP_CONSOLIDATE_MIN) + " 分钟整理一次\n"
+                node_id="promise_%s_%s" % (q, stamp),
+                content=("# 功能名：群里的约定\n"
+                         "# 生效条件：聊到这个人和他答应的事时参考\n"
+                         "# 子功能：" + what[:600] + "\n"
+                         "# 执行：夜间整理时写入，一条约定一个节点\n"
                          "# 验证方式：来自 " + str(len(batch)) + " 条原始消息\n"
-                         "# 不适用条件：只写记录里真有的，不推测"),
-                tags=["qq", "夜间整理", key])
+                         "# 不适用条件：只写记录里真有的，不推测是否兑现"),
+                tags=["qq", "约定", "src:qq:" + q])
             if ok:
                 wrote += 1
-            else:
-                log("夜间整理", title + " 写入失败: " + self.mem.error()[:120])
         # 约定兑现 → 信任加分；失约 → 减分。只算「答应她本人」的那些
         for it in (data.get("to_me") or []):
             if not isinstance(it, dict):
