@@ -99,6 +99,18 @@ python companion/qq_bridge.py              # 常驻，连 OneBot
 - **凭据各存各的**：插件在 `~/.bili-ai/`，本仓在 `config/secrets.json`，互不读取。
 - **自检**：`curl http://127.0.0.1:8796/health` 看计数；插件的 `node tools/bili.mjs deps` 里「生物钟」一项只有在 DSH 插件宿主跑起来后才会变绿。
 
+## 说话风格（防八股）
+
+AI 化的开场、总结腔和"永远承诺"会把她的语气冲淡。`companion/style_rules.py` 放了一组短规则（先给反应再解释、不说"作为 AI"、不承诺永远、不确定就说不确定、收尾不打包票），`persona.build_messages` 会把它拼进系统提示，排在动作约定之前。
+
+输出侧只做检测：`style_rules.flags(text)` 命中常见 AI 腔时打一行 `[八股] …`，**不改写正文**——自动改写只会把语气换成另一种腔。可以手动检查一句话：
+
+```bash
+python companion/style_rules.py "作为 AI，我完全理解你的感受"
+```
+
+规则方向参考合作方教程《养鱼手册》的「防八股：20 组对照」（<https://github.com/YDNh22844/fishkeeping>），这里只取方向，没有照抄对照表。
+
 ## 前提：灵枢大脑
 
 记忆功能依赖 [灵枢](https://github.com/FuRongJun-1999/dsh-memory) 认知图。
