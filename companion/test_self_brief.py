@@ -18,9 +18,11 @@ def test_sections_from_files(tmp_path, monkeypatch):
     monkeypatch.setattr(self_brief, "PERSONA_DIR", d)
     monkeypatch.setattr(self_brief, "HISTORY_DIR", tmp_path / "empty")
     brief = self_brief.build_brief()
-    assert "你在乎什么" in brief and "怕被看轻" in brief
-    assert "你现在想要什么" in brief and "把直播撑下去" in brief
-    assert "你能做什么" not in brief  # 没写就没有
+    # 全篇第一人称：是「我」在说话，不是别人在描述我
+    assert "我在乎什么" in brief and "怕被看轻" in brief
+    assert "我现在想要什么" in brief and "把直播撑下去" in brief
+    assert "我能做什么" not in brief  # 没写就没有
+    assert "你在乎什么" not in brief and "她在乎什么" not in brief
 
 
 def test_missing_everything_is_empty(tmp_path, monkeypatch):
@@ -39,7 +41,7 @@ def test_recent_said_from_history(tmp_path, monkeypatch):
     monkeypatch.setattr(self_brief, "HISTORY_DIR", hist)
     brief = self_brief.build_brief()
     # 优先取她自己说过的话，不是别人说的
-    assert "你最近说过" in brief and "在呢" in brief
+    assert "我最近说过" in brief and "在呢" in brief
     assert "你好" not in brief
 
 
