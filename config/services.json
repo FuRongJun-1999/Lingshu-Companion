@@ -37,6 +37,15 @@
           },
           "note": "本地 VoxCPM2 克隆；需 companion/assets/whale-voice.wav 与同名 .txt 逐字转写，缺文件时合成直接失败（probe 会报缺失路径）"
         },
+        "sapi": {
+          "label": "系统自带语音（零部署）",
+          "kind": "local",
+          "params": {
+            "voice": "",
+            "rate": 0
+          },
+          "note": "Windows System.Speech，默认用系统语音、语速 0；不联网、不占显存，音色固定，不如克隆像本人"
+        },
         "edge_tts": {
           "label": "Edge TTS（规划中）",
           "kind": "cloud",

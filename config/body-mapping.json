@@ -1,0 +1,207 @@
+{
+  "version": 1,
+  "_note": "演出词 → 模型能力映射。换模型时改这里，不要改 marks.py；缺文件时 marks.py 用内置默认。",
+  "emotion": {
+    "微笑": null,
+    "大笑": null,
+    "生气": "黑脸",
+    "可怜": "流泪",
+    "害怕": "流冷汗",
+    "感动": "流泪",
+    "惊讶": null,
+    "困倦": "＞＜",
+    "脸红": "脸红",
+    "害羞": "脸红",
+    "不好意思": "脸红",
+    "哭": "流泪",
+    "委屈": "流泪",
+    "难过": "流泪",
+    "怒": "黑脸",
+    "生气特效": "黑脸",
+    "怒气特效": "黑脸",
+    "汗": "流冷汗",
+    "流汗": "流冷汗",
+    "流汗特效": "流冷汗",
+    "紧张": "流冷汗",
+    "爱心": "爱心眼",
+    "喜欢": "爱心眼",
+    "星星特效": "爱心眼",
+    "感动特效": "爱心眼",
+    "问号": "圈圈眼",
+    "问号特效": "圈圈眼",
+    "困惑": "圈圈眼",
+    "晕": "圈圈眼",
+    "加载中": "加载",
+    "思考": "加载",
+    "加载中特效": "加载",
+    "＞＜": "＞＜",
+    "闭眼": "＞＜"
+  },
+  "pose": {
+    "看向弹幕": {
+      "ParamEyeBallX": 0.7,
+      "ParamEyeBallY": -0.4
+    },
+    "看向镜头": {
+      "ParamEyeBallX": 0.0,
+      "ParamEyeBallY": 0.0
+    },
+    "看向屏幕": {
+      "ParamEyeBallX": -0.7,
+      "ParamEyeBallY": 0.2
+    },
+    "看向斜上方": {
+      "ParamEyeBallX": 0.3,
+      "ParamEyeBallY": 0.8
+    },
+    "看向下面": {
+      "ParamEyeBallX": 0.0,
+      "ParamEyeBallY": -0.8
+    },
+    "环顾四周": {
+      "ParamEyeBallX": 0.9,
+      "ParamEyeBallY": 0.0
+    },
+    "眯眼": {
+      "ParamEyeLOpen": 0.35,
+      "ParamEyeROpen": 0.35
+    },
+    "瞪大眼睛": {
+      "ParamEyeLOpen": 1.2,
+      "ParamEyeROpen": 1.2,
+      "ParamBrowLY": 0.7,
+      "ParamBrowRY": 0.7
+    },
+    "眨单眼": {
+      "ParamEyeLOpen": 0.1
+    },
+    "闭眼": {
+      "ParamEyeLOpen": 0.0,
+      "ParamEyeROpen": 0.0
+    },
+    "笑眼": {
+      "EyeSmile": 0.9,
+      "REyeSquint": 0.8
+    },
+    "挑眉": {
+      "ParamBrowLY": 0.9,
+      "ParamBrowRY": 0.9
+    },
+    "皱眉": {
+      "BrowInnerUp": 0.8,
+      "ParamBrowRAngle": -0.7,
+      "ParamBrowLY": -0.4,
+      "ParamBrowRY": -0.4
+    },
+    "微笑": {
+      "ParamMouthForm": 1.0,
+      "MouthSmile_L": 0.7,
+      "MouthSmile_R": 0.7
+    },
+    "大笑": {
+      "ParamMouthForm": 1.0,
+      "MouthSmile_L": 1.0,
+      "MouthSmile_R": 1.0
+    },
+    "撇嘴": {
+      "ParamMouthForm": -0.8,
+      "MouthX": -0.5
+    },
+    "举手": {
+      "LArm": 0.9,
+      "LForearm": 0.3,
+      "LHand": 0.4
+    },
+    "放下手": {
+      "LArm": -0.4,
+      "LForearm": 0.0,
+      "LHand": 0.0
+    },
+    "双手抱胸": {
+      "LArm": 0.4,
+      "RArm": 0.4,
+      "LForearm": -0.5,
+      "RForearm": -0.5
+    },
+    "摊手": {
+      "LArm": 0.6,
+      "RArm": 0.6,
+      "LHand": 0.5,
+      "RHand": 0.5
+    },
+    "耸肩": {
+      "ShoulderY": 15
+    },
+    "动耳朵": {
+      "LEar1": 0.8,
+      "REar1": 0.8
+    },
+    "耳朵竖起": {
+      "LEar1": 0.9,
+      "LEar2": 0.7,
+      "REar1": 0.9,
+      "REar2": 0.7
+    },
+    "耳朵垂下": {
+      "LEar1": -0.8,
+      "LEar2": -0.6,
+      "REar1": -0.8,
+      "REar2": -0.6
+    },
+    "耳朵抖动": {
+      "LEar1": 0.5,
+      "LEar2": -0.5,
+      "REar1": -0.5,
+      "REar2": 0.5
+    },
+    "前倾": {
+      "ParamBodyAngleX": 28
+    },
+    "后仰": {
+      "ParamBodyAngleX": -22
+    },
+    "身体左倾": {
+      "ParamBodyAngleZ": 25
+    },
+    "身体右倾": {
+      "ParamBodyAngleZ": -25
+    },
+    "轻轻摇摆": {
+      "ParamBodyAngleZ": 18
+    }
+  },
+  "motion": {
+    "举手": [
+      "Gesture",
+      0
+    ],
+    "放下手": [
+      "Gesture",
+      1
+    ],
+    "拿狗尾草": [
+      "Gesture",
+      2
+    ],
+    "收起狗尾草": [
+      "Gesture",
+      1
+    ],
+    "竖手指": [
+      "Gesture",
+      3
+    ],
+    "收起手指": [
+      "Gesture",
+      4
+    ],
+    "脱捕": [
+      "Gesture",
+      5
+    ]
+  },
+  "unsupported": [
+    "鼓脸颊"
+  ],
+  "vocab_hint": "心情：「脸红」「生气」「害怕」「感动」「困倦」「委屈」「紧张」「喜欢」「困惑」\n姿态：「前倾」「后仰」「身体左倾」「身体右倾」「轻轻摇摆」「耳朵竖起」「耳朵垂下」\n视线：「看向弹幕」「看向镜头」「看向屏幕」「看向斜上方」「看向下面」「环顾四周」\n表情：「微笑」「大笑」「眯眼」「瞪大眼睛」「眨单眼」「闭眼」「笑眼」「挑眉」「皱眉」「撇嘴」\n道具：「举手」「放下手」「拿狗尾草」「收起狗尾草」「竖手指」「收起手指」\n（一次最多两个；不写也行；「歪头 / 点头 / 摇头 / 鼓脸颊」当前不提供）"
+}
