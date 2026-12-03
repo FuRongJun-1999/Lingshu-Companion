@@ -123,8 +123,10 @@ async function boot() {
 
   // 上报表情/动作列表给控制窗口（枚举逻辑在身体库的适配器里）
   try {
+    const expressions = discoverExpressions(model)
+    MODEL_EXPRESSIONS = new Set(expressions)
     window.pet && window.pet.reportLists({
-      expressions: discoverExpressions(model),
+      expressions,
       motions: discoverMotions(model),
     })
   } catch {}
@@ -292,10 +294,17 @@ async function boot() {
 }
 
 // ── 指令 ──
+// 模型自带的表情列表；不在列表里的名字要报出来，别静默失败。
+let MODEL_EXPRESSIONS = new Set()
+
 function setExpression(name) {
   if (!model) return false
+  if (MODEL_EXPRESSIONS.size && !MODEL_EXPRESSIONS.has(name)) {
+    report('模型没有这个表情：' + name)
+    return false
+  }
   try { model.expression(name); report('表情 ' + name); return true }
-  catch { return false }
+  catch { report('表情失败：' + name); return false }
 }
 function playMotion(group, index) {
   if (!model) return false

@@ -52,7 +52,8 @@ LLM 还会基于错字继续往下聊，越聊越偏。
 python -c "import sys; sys.path.insert(0,'companion'); import body; print(body.probe_tts())"
 ```
 
-- **微软声音（`edge_tts`）**：配置里只有占位项，代码未实现合成与探活，不能当免部署兜底。要用微软语音需要另写一个 TTS 后端（或先在本机装好 SAPI/Edge 服务再对接）。
+- **零部署兜底（`sapi`）**：用 Windows 自带的 `System.Speech`（系统默认中文语音，语速 0）。不联网、不占显存、不需要参考音色，代价是音色固定、不像克隆。切换方式：把 `config/services.json` 的 `capabilities.tts.current` 改成 `sapi`（或面板里选），`probe_tts()` 会走同一条合成路径验证。
+- **微软 Edge 声音（`edge_tts`）**：仍是占位项，代码未实现合成与探活；要用得另写后端。
 
 ## 前提：灵枢大脑
 
@@ -137,7 +138,9 @@ python companion/start_all.py
                               # 默认即 model/大肥鱼.model3.json，来源见 4.2
 ```
 
-默认 profile 使用 `model/大肥鱼.model3.json` 和 `Part46` 隐藏映射；替换模型时在 `pet/config.local.json` 的 `model` 对象填写相对 `.model3.json` 路径与可选 `hiddenParts`。当前只抽离路径和隐藏部件，动作/表情/姿态映射仍受身体库默认行为和模型内置动作名影响，尚未做完全模型无关适配。
+默认 profile 使用 `model/大肥鱼.model3.json` 和 `Part46` 隐藏映射；替换模型时在 `pet/config.local.json` 的 `model` 对象填写相对 `.model3.json` 路径与可选 `hiddenParts`。
+
+演出词到模型能力的映射（表情名、姿态参数、道具动作）放在 `config/body-mapping.json`，改模型时改这份配置即可，不用动代码；文件缺失或格式不对时 `companion/marks.py` 退回内置默认。模型没有的表情会被渲染端明确报出来（`模型没有这个表情：xxx`），不会再静默失败。
 
 ### 4.2 默认模型从哪来
 
@@ -260,7 +263,7 @@ config/
 - 本仓 LICENSE 文件提供 MIT 许可文本。
 - `docs/demo.png` 当前不存在，README 不放空白占位截图；待有授权资产和实机画面后再补。
 - `pet/renderer/index.html` 与 `app.js` 是旧单窗口遗留文件，现有 Electron 主进程只加载 `model.html` 与 `control.html`；目前保留文件但不参与启动。
-- `config/services.json` 中 provider 条目是注册表/界面配置，不代表后端实现。当前 `companion/body.py` 只实现 VoxCPM2 HTTP TTS；`edge_tts` 虽列在选项里但标为“规划中”，合成/探活尚未实现，不可视作免部署兜底。`vision`、`image`、`control` 也只有部分探测/配置逻辑，没有完整执行链；面板的探测成功不等于该能力已接通。
+- `config/services.json` 中 provider 条目是注册表/界面配置，不代表后端实现。当前 `companion/body.py` 实现两条 TTS 路径：VoxCPM2 HTTP 克隆与 Windows 自带语音（`sapi`，零部署兜底）；`edge_tts` 虽列在选项里但标为“规划中”，合成/探活尚未实现。`vision`、`image`、`control` 也只有部分探测/配置逻辑，没有完整执行链；面板的探测成功不等于该能力已接通。
 - VoxCPM2 是**音色克隆**合成，必须有参考音色：把 `whale-voice.wav` 和与它逐字对应的 `whale-voice.txt` 放进 `companion/assets/`（该目录已在 `.gitignore` 里，音色属个人数据不进仓库）。缺这两个文件时合成会失败，`probe_tts()` 会直接报出缺哪个路径。
 - Live2D 运行库、Cubism Core 和模型遵从各自许可，本仓不附带也不自动下载；默认模型「大肥鱼」的下载入口见 [4.2 默认模型从哪来](#42-默认模型从哪来)。
 

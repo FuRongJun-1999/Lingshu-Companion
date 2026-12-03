@@ -16,9 +16,28 @@
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 
 MARK_RE = re.compile(r"[（(]([^（）()]{1,24})[）)]")
+
+#: 映射表放在 config/body-mapping.json，换模型改配置即可；读不到就用下面的内置默认。
+#: 这样 marks.py 只保留解析逻辑，不再把某个皮套的表情名/参数名写死。
+_MAP_PATH = Path(__file__).resolve().parent.parent / "config" / "body-mapping.json"
+
+
+def _load_mapping() -> dict:
+    try:
+        raw = json.loads(_MAP_PATH.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return raw
+
+
+_CONFIG = _load_mapping()
 
 #: 情绪/特效类 → 模型 exp3 里的真实表情名
 EMOTION_MAP = {
@@ -109,7 +128,7 @@ def _parts(raw: str) -> list[str]:
 
 def split_by_kind(marks: list[str]) -> dict:
     """标记 → {expr: [表情名], pose: [参数dict], motion: [{group,index}]}"""
-    out = {"expr": [], "pose": [], "motion": []}
+    out = {"expr": [], "pose": [], "motion": [], "unknown": []}
     for raw in marks:
         for w in _parts(raw):
             if w in _BAD:
@@ -136,6 +155,10 @@ def split_by_kind(marks: list[str]) -> dict:
                         if v not in out["expr"]:
                             out["expr"].append(v)
                         break
+                else:
+                    # 词表没覆盖到的标记记下来，别静默吞掉
+                    if w not in out["unknown"]:
+                        out["unknown"].append(w)
     return out
 
 
@@ -148,3 +171,33 @@ VOCAB_HINT = (
     "道具：「举手」「放下手」「拿狗尾草」「收起狗尾草」「竖手指」「收起手指」\n"
     "（一次最多两个；不写也行；「歪头 / 点头 / 摇头 / 鼓脸颊」当前不提供）"
 )
+
+
+# ── 用 config/body-mapping.json 覆盖内置默认（换模型只改配置）──
+def _from_config(key: str, default: dict, coerce=None) -> dict:
+    raw = _CONFIG.get(key)
+    if not isinstance(raw, dict) or not raw:
+        return default
+    out = {}
+    for word, value in raw.items():
+        if not isinstance(word, str) or not word:
+            continue
+        try:
+            out[word] = coerce(value) if coerce else value
+        except (TypeError, ValueError, IndexError):
+            continue
+    return out or default
+
+
+def _motion_value(value):
+    group, index = value
+    return str(group), int(index)
+
+
+EMOTION_MAP = _from_config("emotion", EMOTION_MAP)
+POSE_MAP = _from_config("pose", POSE_MAP)
+MOTION_WORDS = _from_config("motion", MOTION_WORDS, _motion_value)
+if isinstance(_CONFIG.get("unsupported"), list):
+    _BAD = {str(w).strip() for w in _CONFIG["unsupported"] if str(w).strip()}
+if isinstance(_CONFIG.get("vocab_hint"), str) and _CONFIG["vocab_hint"].strip():
+    VOCAB_HINT = _CONFIG["vocab_hint"].strip()

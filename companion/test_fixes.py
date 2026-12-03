@@ -949,3 +949,23 @@ def test_tts_probe_reports_missing_reference(tmp_path):
     assert r["bytes"] == 0
     assert "音色参考缺失" in (r["error"] or "")
     assert str(missing) in r["error"]
+
+
+def test_tts_provider_dispatch_and_probe_reasons(monkeypatch):
+    """provider 分发：sapi 走系统语音；未实现的 edge_tts 要明确报未实现。"""
+    monkeypatch.setattr(B, "tts_provider", lambda: "sapi")
+    monkeypatch.setattr(B, "tts_params", lambda: {"voice": "", "rate": 0})
+    seen = {}
+
+    def fake_sapi(text, out, **kw):
+        seen["text"] = text
+        seen["kw"] = kw
+        return True
+
+    monkeypatch.setattr(B, "synth_sapi", fake_sapi)
+    assert B.synth_tts("你好", "x.wav") is True
+    assert seen["text"] == "你好"
+
+    r = B.probe_tts(provider="edge_tts")
+    assert r["ok"] is False
+    assert "未实现" in r["error"]

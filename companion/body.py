@@ -40,6 +40,26 @@ def _tts_cfg() -> dict:
         return {}
 
 
+def tts_provider() -> str:
+    """当前选中的 TTS 实现：voxcpm（默认）/ sapi（系统自带）/ edge_tts（未实现）。
+
+    registry 的 get() 用 name 表示当前服务商（不是 current），这里只认它。
+    """
+    try:
+        from providers import P
+        return str(P.get("tts").get("name") or "none").strip().lower()
+    except Exception:
+        return "voxcpm"
+
+
+def tts_params() -> dict:
+    try:
+        params = _tts_cfg().get("params")
+        return params if isinstance(params, dict) else {}
+    except Exception:
+        return {}
+
+
 _c = _tts_cfg().get("params") or {}
 DEFAULT_TTS = _c.get("url") or "http://127.0.0.1:8010"
 #: 音色参考放 companion/assets/whale-voice.wav（不进仓库，自行准备）
@@ -72,10 +92,56 @@ def _ref_b64(path: str) -> str:
     return _REF_CACHE[path]
 
 
+def synth_sapi(text: str, out_path: str, *, voice: str = "",
+               rate: int = 0, timeout: float = 60.0) -> bool:
+    """用 Windows 自带语音（System.Speech）合成 WAV。
+
+    零部署兜底：不联网、不占显存、不需要参考音色；声音就是系统默认中文语音。
+    voice 留空＝系统默认；rate 为 -10..10 的语速档位（0 为正常）。
+    """
+    if os.name != "nt":
+        return False
+    script = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "if ($env:SAPI_VOICE) { try { $s.SelectVoice($env:SAPI_VOICE) } catch {} }; "
+        "try { $s.Rate = [int]$env:SAPI_RATE } catch {}; "
+        "$s.SetOutputToWaveFile($env:SAPI_OUT); "
+        "$s.Speak($env:SAPI_TEXT); "
+        "$s.Dispose()"
+    )
+    env = dict(os.environ)
+    env.update({
+        "SAPI_TEXT": text,
+        "SAPI_OUT": str(out_path),
+        "SAPI_VOICE": voice or "",
+        "SAPI_RATE": str(int(rate)),
+    })
+    try:
+        p = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=env, timeout=timeout, creationflags=0x08000000,  # CREATE_NO_WINDOW
+        )
+    except Exception:
+        return False
+    path = Path(out_path)
+    return p.returncode == 0 and path.is_file() and path.stat().st_size > 1000
+
+
 def synth_tts(text: str, out_path: str, *, url: str = DEFAULT_TTS,
               ref: str = DEFAULT_REF, ref_text: str | None = None,
-              timeout: float = 120.0) -> bool:
-    """调 VoxCPM2 合成 WAV。失败返回 False，不抛。"""
+              timeout: float = 120.0, provider: str | None = None) -> bool:
+    """按当前 provider 合成 WAV；失败返回 False，不抛。"""
+    prov = (provider or tts_provider()).strip().lower()
+    if prov == "none":
+        return False  # 面板里选了“未启用”
+    if prov == "sapi":
+        params = tts_params()
+        return synth_sapi(text, out_path, voice=str(params.get("voice") or ""),
+                          rate=int(params.get("rate") or 0), timeout=min(timeout, 60.0))
+    if prov == "edge_tts":
+        return False  # 未实现，显式失败，不假装成功
     if not ref or not Path(ref).is_file():
         return False
     try:
@@ -100,7 +166,8 @@ def synth_tts(text: str, out_path: str, *, url: str = DEFAULT_TTS,
 
 
 def probe_tts(*, url: str = DEFAULT_TTS, ref: str = DEFAULT_REF,
-              ref_text: str | None = None, timeout: float = 20.0) -> dict:
+              ref_text: str | None = None, timeout: float = 20.0,
+              provider: str | None = None) -> dict:
     """真实合成探针：发一句短文本，看是否真的产出音频。
 
     转交文档警告：/health 会假健康（推理队列死锁但端点照答）。
@@ -108,7 +175,12 @@ def probe_tts(*, url: str = DEFAULT_TTS, ref: str = DEFAULT_REF,
     返回 {ok, ms, bytes, error}
     """
     import time as _t
-    if not ref or not Path(ref).is_file():
+    prov = (provider or tts_provider()).strip().lower()
+    if prov == "none":
+        return {"ok": False, "ms": 0, "bytes": 0, "error": "未启用语音合成（config/services.json 的 tts.current）"}
+    if prov == "edge_tts":
+        return {"ok": False, "ms": 0, "bytes": 0, "error": "未实现：edge_tts 后端尚未接入"}
+    if prov == "voxcpm" and (not ref or not Path(ref).is_file()):
         # 克隆引擎必须有参考音色；缺文件时合成会直接返回 False，这里把原因说出来，
         # 否则面板只会显示“失败”而看不出是缺 whale-voice.wav。
         return {"ok": False, "ms": 0, "bytes": 0,
@@ -117,10 +189,16 @@ def probe_tts(*, url: str = DEFAULT_TTS, ref: str = DEFAULT_REF,
     fd, path = tempfile.mkstemp(prefix="ls_probe_", suffix=".wav")
     os.close(fd)
     try:
-        ok = synth_tts("嗯。", path, url=url, ref=ref, ref_text=ref_text, timeout=timeout)
+        ok = synth_tts("嗯。", path, url=url, ref=ref, ref_text=ref_text,
+                       timeout=timeout, provider=prov)
         size = os.path.getsize(path) if ok and os.path.exists(path) else 0
-        return {"ok": bool(ok) and size > 1000, "ms": int((_t.time() - t0) * 1000),
-                "bytes": size, "error": None}
+        passed = bool(ok) and size > 1000
+        reason = None
+        if not passed:
+            reason = ("系统语音合成失败（检查 Windows 语音包/默认语音）" if prov == "sapi"
+                      else "合成失败（服务不可达或返回空音频）")
+        return {"ok": passed, "ms": int((_t.time() - t0) * 1000),
+                "bytes": size, "error": reason}
     except Exception as e:
         return {"ok": False, "ms": int((_t.time() - t0) * 1000),
                 "bytes": 0, "error": str(e)[:120]}
