@@ -47,7 +47,7 @@ def _find_electron() -> Path | None:
     return Path(found) if found else None
 
 PORTS = {8789: "桥", 8770: "模型服务", 8792: "对话页面", 8791: "桌宠控制",
-         8793: "服务配置", 8795: "模型控制", 8010: "TTS"}
+         8793: "服务配置", 8795: "模型控制", 8796: "养鱼通知", 8010: "TTS"}
 
 
 def listening(port: int) -> bool:
@@ -146,7 +146,8 @@ def main() -> int:
         spawn([sys.executable, "-u", "viewer.py"], APP, "对话页面 8792")
 
     for port, script, label in [(8793, "config_server.py", "服务配置 8793"),
-                                 (8795, "model_server.py", "模型控制 8795")]:
+                                 (8795, "model_server.py", "模型控制 8795"),
+                                 (8796, "whale_hook.py", "养鱼通知 8796")]:
         if listening(port):
             print(f"  - {label} 已在跑，跳过")
         else:
