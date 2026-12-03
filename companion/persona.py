@@ -64,6 +64,19 @@ MEMORY_LIMIT = 220
 #: 灵枢记忆注入条数。太多会挤掉人设和标记词表。
 LS_RECALL_K = 4
 
+#: 记忆块总预算（字符）。超了由网关整卡丢弃，不截半句。
+MEMORY_BUDGET = 1000
+
+try:
+    from context_gateway import Card, gate
+except Exception:  # 网关不可用时退回空实现，别让说话层挂掉
+    class Card:  # type: ignore
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    def gate(cards, budget_chars=1000):  # type: ignore
+        return {"block": "", "citations": [], "dropped": [], "used": 0}
+
 
 def _memory_block(actor_id: str | None, actor_name: str | None) -> str:
     """组装记忆块。两个来源：
@@ -72,8 +85,9 @@ def _memory_block(actor_id: str | None, actor_name: str | None) -> str:
     2. 灵枢情景层（直播实时写入）—— 你们最近聊了什么
 
     两者独立：新观众可能没档案但有灵枢记录，老观众反之。
+    两路都交给 context_gateway 统一决定这一轮能进多少——只留一个入口。
     """
-    parts: list[str] = []
+    cards: list = []
     card = None
 
     # ① 历史档案
@@ -88,28 +102,39 @@ def _memory_block(actor_id: str | None, actor_name: str | None) -> str:
         summary = (card.get("summary") or "").strip()
         if len(summary) > MEMORY_LIMIT:
             summary = summary[:MEMORY_LIMIT] + "…"
-        addr = card.get("address")
-        parts.append("## 你记得这个人")
+        lines = []
         if name:
-            parts.append(f"- 名字：{name}")
-        if addr:
-            parts.append(f"- 你有时叫他：{addr}")
+            lines.append(f"- 名字：{name}")
+        if card.get("address"):
+            lines.append(f"- 你有时叫他：{card['address']}")
         if summary:
-            parts.append(f"- 你记得：{summary}")
+            lines.append(f"- 你记得：{summary}")
+        if lines:
+            cards.append(Card(
+                key="profile:" + str(actor_id or name or "?"),
+                title="你记得这个人",
+                text=chr(10).join(lines),
+                source="profile",
+                confidence="confirmed",
+            ))
 
     # ② 灵枢情景层（最近聊过什么），有稳定 actor_id 时优先按 UID，昵称只兼容旧记录
     try:
         from lingshu import recall_block
         recent = recall_block(name, limit=LS_RECALL_K, actor_id=actor_id)
         if recent:
-            parts.append("")
-            parts.append("## 你们最近聊过")
-            parts.append(recent)
-            parts.append("（真实发生过的对话，可自然提及，别机械复述）")
+            cards.append(Card(
+                key="recall:" + str(actor_id or name or "?"),
+                title="你们最近聊过",
+                text=recent + chr(10) + "（真实发生过的对话，可自然提及，别机械复述）",
+                source="lingshu",
+                confidence="observed",
+            ))
     except Exception:
         pass
 
-    return chr(10).join(parts) if parts else ""
+    # 只有这一个出口：候选卡交给网关，由它决定这一轮进多少
+    return gate(cards, budget_chars=MEMORY_BUDGET)["block"]
 
 
 KIND_HINT = {
