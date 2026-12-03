@@ -3,9 +3,6 @@ config.local.json
 config/secrets.json
 config/qq.local.json
 config/whale.local.json
-# 人设五要素（个人内容，只保留示例）
-config/persona/*.md
-!config/persona/*.example.md
 .env
 
 # 运行时数据（对话记录、观众档案）

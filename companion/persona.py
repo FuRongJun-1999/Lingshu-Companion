@@ -43,12 +43,6 @@ try:
 except Exception:
     STYLE_RULES = ""
 
-#: 五要素自我简报：价值观 / 想要什么 / 能做什么 / 最近说过（缺文件就跳过）
-try:
-    from self_brief import build_brief as _build_brief
-except Exception:
-    _build_brief = None
-
 #: 演出标记约定（与 marks.py 的词表配套）
 STAGE_RULE = """## 动作与心情怎么写
 
@@ -170,13 +164,6 @@ def build_messages(
     sys_parts = [PERSONA]
     if STYLE_RULES:
         sys_parts.append(STYLE_RULES)
-    if _build_brief is not None:
-        try:
-            brief = _build_brief()
-        except Exception:
-            brief = ""
-        if brief:
-            sys_parts.append(brief)
     sys_parts.append(STAGE_RULE)
     vocab = _vocab_block()
     if vocab:
