@@ -1612,23 +1612,16 @@ class Companion:
             log("遗忘", "群 " + g[-4:] + " 这批没值得记的，不落库")
             self.note_forgotten(g, batch, "无@无可信者")
             summary = ""
+        # 群摘要**不再单独建记忆节点**。
+        # 理由一（引擎）：所有批次标题都归一化成同一个签名（数字被剥离），
+        #   引擎的收敛限制器判「同标题即同一节点」，第 2 条起转 B 合并 → confirm 档不发落盘，
+        #   实测 4 小时里 115 条全部被拦（08-28 起）。
+        # 理由二（设计）：群聊压缩结果已经由 maybe_compress 写进该会话的 digest，
+        #   这里再建一份是重复存储；使用者既定口径也是「群里的事是杂物间，
+        #   有群友印象够认识人，要找原话去 QQ 翻」。
         if summary and worth:
-            res = self.mem.write(
-                node_id="qq_group_" + str(int(time.time())) + "_" + g[-4:],
-                content=("# 功能名：群 " + g + " 的 10 条摘要\n"
-                         "# 生效条件：群 " + g + " 说话时参考\n"
-                         "# 子功能：" + summary[:200] + "；发言人 "
-                         + "；".join(str(s) for s in speakers)[:300] + "\n"
-                         "# 执行：每 10 条自动整理\n# 验证方式：已写入\n"
-                         "# 不适用条件：不跨群使用"),
-                tags=["qq", "group", "群摘要"] + [
-                    "src:qq:" + q for q in sorted({
-                        str(m.get("qq") or "") for m in worth if m.get("qq")})],
-                )
-            if res.get("ok"):
-                self.stats["summaries"] += 1
-            else:
-                log("记忆", "群摘要未落库 " + str(res.get("verdict") or res.get("error"))[:80])
+            self.stats["summaries"] += 1
+            self.note_forgotten(g, worth, "群摘要改走 history digest，不入记忆库")
 
         for item in (data.get("friend") or []):
             q = str((item or {}).get("qq") or "").strip()
@@ -1760,7 +1753,10 @@ class Companion:
                 continue
             res = self.mem.write(
                 node_id="promise_%s_%s" % (q, stamp),
-                content=("# 功能名：群里的约定\n"
+                # 标题必须能唯一标识这条约定：引擎按「功能名」归一化签名，
+                # 数字一律剥离，所以「群里的约定」会让所有约定挤成同一个签名 →
+                # 收敛限制器判成同一节点。改用约定内容本身做标题。
+                content=("# 功能名：约定·" + what[:24] + "\n"
                          "# 生效条件：聊到这个人和他答应的事时参考\n"
                          "# 子功能：" + what[:600] + "\n"
                          "# 执行：夜间整理时写入，一条约定一个节点\n"
