@@ -934,6 +934,12 @@ class Companion:
             snd = ev.get("sender") or {}
             nick = str(snd.get("card") or snd.get("nickname") or qq)
 
+            # 协议端开了 reportSelfMessage，自己发出去的消息会被回显成事件。
+            # 不挡的话群里会自己接自己的话，看着就像"回两次"。
+            if SELF_QQ and (qq == SELF_QQ or str(snd.get("user_id") or "") == SELF_QQ):
+                self.stats["drop_self"] = self.stats.get("drop_self", 0) + 1
+                return
+
             if self.trust.blacklisted(qq):
                 self.stats["drop_black"] += 1
                 return
