@@ -82,6 +82,23 @@ python companion/qq_bridge.py              # 常驻，连 OneBot
 - **与桌宠的关系**：每次发出回复后，后台线程调 `companion/qq_body.py`，向 8789 发姿态与表情；私聊默认出声（`speakPrivate`），群聊默认只动表情。bridge 不在跑时只回文字，动作静默失败。
 - **隐私**：`config/qq.local.json`、`data/`、音色参考都不进仓库；换模型后要同步改 `config/body-mapping.json` 的表情名。
 
+## B 站养鱼插件对接（dsh-bili-whale）
+
+[dsh-bili-whale](https://github.com/Alterssss/dsh-bili-whale) 是装在 DSH 里的独立插件：按作息自己刷 B 站、真看视频、写两本日记、把值得的分享出来。它和本仓是两套进程，靠通知对接。
+
+- **插件侧安装**（在 DSH 里）：`git clone` 后 `dsh plugin --profile <你的 profile> add "link:<插件目录>"`，重启 DSH，设置页进「养鱼」扫码登录、填主人 UID 与口味。
+- **本仓侧接收**：`python companion/whale_hook.py` 起一个只监听回环的端点（默认 `127.0.0.1:8796`）。
+- **把插件通知指过来**：插件配置（`~/.dsh/bili-whale.config.json`）里设
+
+  ```json
+  "notify": { "type": "webhook", "url": "http://127.0.0.1:8796/notify", "template": "text" }
+  ```
+
+  需要校验时在 `config/whale.local.json` 填 `token`，请求头带 `X-Whale-Token`。
+- **收到之后**：写 `data/whale/notifications.jsonl`（不进仓库），并驱动桌宠的姿态与表情；`body.speak=true` 时用本地 TTS 念出来（带口型）。
+- **凭据各存各的**：插件在 `~/.bili-ai/`，本仓在 `config/secrets.json`，互不读取。
+- **自检**：`curl http://127.0.0.1:8796/health` 看计数；插件的 `node tools/bili.mjs deps` 里「生物钟」一项只有在 DSH 插件宿主跑起来后才会变绿。
+
 ## 前提：灵枢大脑
 
 记忆功能依赖 [灵枢](https://github.com/FuRongJun-1999/dsh-memory) 认知图。
