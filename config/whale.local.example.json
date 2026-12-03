@@ -1,0 +1,11 @@
+{
+  "_note": "复制成 config/whale.local.json 使用；该文件不进仓库。",
+  "port": 8796,
+  "token": "",
+  "log": "",
+  "body": {
+    "enabled": true,
+    "bridge": "http://127.0.0.1:8789",
+    "speak": false
+  }
+}
