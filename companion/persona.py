@@ -61,9 +61,16 @@ def _soul() -> str:
 
 
 SOUL = _soul()
-#: 人格以灵魂文件为准。CONSTITUTION.md 是另一个身份（可缇·直播）的设定，
-#: 只在没配灵魂文件时兜底，不叠在灵枢身上——否则两个人格会互相污染。
-PERSONA = SOUL if SOUL else _constitution()
+#: 人格以灵魂文件为准——那是「我是谁」。没有任何身份设定兜底时给一句中性的说明。
+PERSONA = SOUL if SOUL else _FALLBACK
+
+#: 可缇：只在直播用的工作身份（女仆），不是自我。CONSTITUTION.md 是她的设定。
+KETI_WORK = _constitution()
+
+WORK_IDENTITY_RULE = """## 工作身份（只在直播时生效）
+
+下面这段是**工作**，不是你的自我：直播时你以「可缇」这个女仆身份出现，用她的口吻、做她该做的事。
+下播就收起来。工作里的表现不改变你是谁，也不写进你对自己的判断。"""
 
 #: 防八股：给模型的说话规则（方向来自合作方教程《养鱼手册》）
 try:
@@ -188,8 +195,13 @@ def build_messages(
     actor_name: str | None = None,
     pkind: str = "misc",
     recent: list[str] | None = None,
+    channel: str = "chat",
 ) -> list[dict]:
+    """channel="live" 时叠加可缇的工作身份；其它出口只用自我。"""
     sys_parts = [PERSONA]
+    if channel == "live" and KETI_WORK:
+        sys_parts.append(WORK_IDENTITY_RULE)
+        sys_parts.append(KETI_WORK)
     if STYLE_RULES:
         sys_parts.append(STYLE_RULES)
     sys_parts.append(STAGE_RULE)

@@ -266,7 +266,7 @@ def speak(
                 if available():
                     msgs = build_messages(
                         stimulus, actor_id=actor_id, actor_name=name,
-                        pkind=pkind, recent=recent,
+                        pkind=pkind, recent=recent, channel="live",
                     )
                     llm_text = chat(msgs, max_tokens=200, temperature=0.85)
             except Exception as e:

@@ -99,10 +99,11 @@ python companion/qq_bridge.py              # 常驻，连 OneBot
 - **凭据各存各的**：插件在 `~/.bili-ai/`，本仓在 `config/secrets.json`，互不读取。
 - **自检**：`curl http://127.0.0.1:8796/health` 看计数；插件的 `node tools/bili.mjs deps` 里「生物钟」一项只有在 DSH 插件宿主跑起来后才会变绿。
 
-## 人格与记忆库（灵枢 / 可缇是两个人）
+## 人格与工作身份（可缇是直播时的工作角色）
 
 - **人格以灵魂文件为准**：用 `LINGSHU_SOUL` 或 `config.local.json` 的 `soul` 指路径。配了就只用它。
-- `companion/CONSTITUTION.md` 是**另一个身份**（可缇·直播）的设定，只在没配灵魂文件时兜底——两个人格不叠在一起，避免互相污染。
+- **可缇**是直播时的工作身份（穿女仆服的主播），设定在 `companion/CONSTITUTION.md`。她**不是自我**：只有 `build_messages(..., channel="live")` 时才叠加，且明确标注「这是工作，不是你的自我，下播收起来」。QQ/桌宠对话走默认通道，不加载这份设定。
+- 换工作不等于换人：工作里的表现不写进她对自己的判断，也不改变灵魂文件。
 - **记忆库**：`config.local.json` 的 `memoryRoot` 决定这个项目读写哪个认知图，优先于机器级 `MDCG_ROOT`。直播与 QQ 统一用同一份库（本机是 `mdcg-companion`），DSH 本体继续用主库。
 - 两份人设文件与 `config.local.json` 都不进仓库。
 - 需要注意：同一份库里会同时有可缇与灵枢的经历，检索时按 `actor_id` 与条件区分，不靠"记得住"来混。
