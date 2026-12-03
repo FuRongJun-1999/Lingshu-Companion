@@ -27,10 +27,11 @@ HISTORY_DIR = REPO / "data" / "interactions"
 MAX_CHARS = 1200
 HISTORY_LIMIT = 4
 
+#: 全部用第一人称：这份简报是「我」在说话，不是别人在描述我。
 SECTIONS = (
-    ("values.md", "## 你在乎什么"),
-    ("goals.md", "## 你现在想要什么"),
-    ("can_do.md", "## 你能做什么"),
+    ("values.md", "## 我在乎什么"),
+    ("goals.md", "## 我现在想要什么"),
+    ("can_do.md", "## 我能做什么"),
 )
 
 #: 记录格式：**名字**：\n\n正文
@@ -87,6 +88,6 @@ def build_brief(max_chars: int = MAX_CHARS) -> str:
             parts.append(title + "\n" + body)
     said = recent_said()
     if said:
-        parts.append("## 你最近说过\n" + "\n".join("- " + s for s in said))
+        parts.append("## 我最近说过\n" + "\n".join("- " + s for s in said))
     text = "\n\n".join(parts).strip()
     return text[:max_chars] if text else ""

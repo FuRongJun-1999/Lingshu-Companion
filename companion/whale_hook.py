@@ -146,16 +146,16 @@ def make_handler(notifier: Notifier, token: str = TOKEN):
             query = urllib.parse.parse_qs(url.query)
             if url.path != "/notify":
                 return self._json({"ok": False, "error": "not found"}, 404)
-            if not self._token_ok(query):
-                return self._json({"ok": False, "error": "bad token"}, 403)
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 return self._json({"ok": False, "error": "bad length"}, 400)
             if length <= 0 or length > BODY_LIMIT:
                 return self._json({"ok": False, "error": "bad length"}, 400)
-            # 先按长度读完再判类型：带着未读的请求体直接回 415，客户端会看到连接被重置
+            # 先把请求体读完再做任何拒绝：带着未读的体回 403/415，客户端会看到连接被重置
             raw = self.rfile.read(length)
+            if not self._token_ok(query):
+                return self._json({"ok": False, "error": "bad token"}, 403)
             ctype = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if ctype != "application/json":
                 return self._json({"ok": False, "error": "application/json required"}, 415)
