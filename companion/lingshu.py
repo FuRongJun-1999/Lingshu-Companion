@@ -55,15 +55,34 @@ def _ensure_code_path(code_root: Path | str | None) -> None:
         sys.path.insert(0, s)
 
 
+def _configured_root(cfg_path: Path | str | None = None) -> str:
+    """config.local.json 里的 memoryRoot：这是「她」自己的记忆库，优先于机器级 MDCG_ROOT。
+
+    直播与 QQ 要读同一份记忆，而 DSH 本体用 MDCG_ROOT 指向另一个库；
+    所以这里必须有一个显式的、属于这个项目的入口。
+    """
+    path = Path(cfg_path) if cfg_path else (Path(__file__).resolve().parent.parent / "config.local.json")
+    try:
+        import json
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return ""
+    return str(cfg.get("memoryRoot") or "").strip()
+
+
 def _data_root(code_root: Path | str | None = None) -> Path:
     """灵枢认知图数据根（MdCG 存储目录），与代码目录解耦。
 
     解析优先级：
+    0. config.local.json 的 memoryRoot（本项目自己的记忆库）
     1. 环境变量 MDCG_ROOT
     2. md_cg.datapath.mdcg_root()（与 dsh-memory MCP server 共享同一认知图，
        避免把运行期记忆写进代码仓库目录）
     3. 回落到 code_root（兼容旧版无 datapath 模块的脑仓）
     """
+    configured = _configured_root()
+    if configured:
+        return Path(configured).expanduser()
     env = (os.environ.get("MDCG_ROOT") or "").strip()
     if env:
         return Path(env).expanduser()

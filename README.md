@@ -99,15 +99,13 @@ python companion/qq_bridge.py              # 常驻，连 OneBot
 - **凭据各存各的**：插件在 `~/.bili-ai/`，本仓在 `config/secrets.json`，互不读取。
 - **自检**：`curl http://127.0.0.1:8796/health` 看计数；插件的 `node tools/bili.mjs deps` 里「生物钟」一项只有在 DSH 插件宿主跑起来后才会变绿。
 
-## 自我与角色（同一个脑，不同的嘴）
+## 人格与记忆库（灵枢 / 可缇是两个人）
 
-她是同一个人，桌宠 / QQ / 直播只是三个出口。所以人设分两层，**自我在前，角色在后**：
-
-- **自我**：灵魂文件（AEIS `self` 层真源导出）。用环境变量 `LINGSHU_SOUL` 或 `config.local.json` 的 `soul` 字段指定路径；不配就没有这一层。
-- **角色**：`companion/CONSTITUTION.md`（主播设定）。始终在，第二层。
-- 出口差异（QQ 口吻、直播规则）叠在角色之上，不另起一份自我。
-
-两份文件都不进仓库；配了灵魂文件时系统提示会变长（本机实测 1545 → 4407 字），这是"同一个脑"的代价，可接受再开。
+- **人格以灵魂文件为准**：用 `LINGSHU_SOUL` 或 `config.local.json` 的 `soul` 指路径。配了就只用它。
+- `companion/CONSTITUTION.md` 是**另一个身份**（可缇·直播）的设定，只在没配灵魂文件时兜底——两个人格不叠在一起，避免互相污染。
+- **记忆库**：`config.local.json` 的 `memoryRoot` 决定这个项目读写哪个认知图，优先于机器级 `MDCG_ROOT`。直播与 QQ 统一用同一份库（本机是 `mdcg-companion`），DSH 本体继续用主库。
+- 两份人设文件与 `config.local.json` 都不进仓库。
+- 需要注意：同一份库里会同时有可缇与灵枢的经历，检索时按 `actor_id` 与条件区分，不靠"记得住"来混。
 
 ## 记忆网关（一个入口）
 

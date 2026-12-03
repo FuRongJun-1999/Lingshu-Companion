@@ -536,6 +536,8 @@ def test_lingshu_code_and_data_root_separation(tmp_path, monkeypatch):
     monkeypatch.setenv("LINGSHU_ROOT", str(code_dir))
     monkeypatch.delenv("MDCG_ROOT", raising=False)
     monkeypatch.setattr(sys, "path", list(sys.path))
+    # 仓内 config.local.json 的 memoryRoot 优先级更高，这里隔离掉，专测 env/显式 root
+    monkeypatch.setattr(lingshu, "_configured_root", lambda *a, **kw: "")
 
     # 1. MDCG_ROOT 优先作为数据根，与代码根分离
     monkeypatch.setenv("MDCG_ROOT", str(env_data_dir))
@@ -766,7 +768,7 @@ def test_lingshu_recall_follows_dynamic_data_root_and_main_slice(tmp_path, monke
     write_node(root_b, "live_20261122_100004_eeee", "alice", "目标UID记录", "应精确命中", actor_id="bilibili:100")
 
     monkeypatch.setattr(lingshu, "LS", lingshu.LingshuMemory())
-
+    monkeypatch.setattr(lingshu, "_configured_root", lambda *a, **kw: "")
     monkeypatch.setenv("MDCG_ROOT", str(root_a))
     items_a = lingshu.recall(viewer="alice---1")
     assert len(items_a) == 1
