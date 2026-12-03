@@ -1,0 +1,12 @@
+{
+  "_说明": "复制为 ops.local.json 后按本机改；ops.local.json 不进仓库。",
+  "onebotPort": 3001,
+  "logDir": "D:\\2_ai\\logs",
+  "python": "python",
+  "snowluma": {
+    "enabled": true,
+    "dir": "D:\\2_ai\\_snowluma\\app",
+    "node": "node.exe",
+    "entry": "index.mjs"
+  }
+}
