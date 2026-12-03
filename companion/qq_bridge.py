@@ -149,6 +149,17 @@ QQ_VOICE_RULE = """## 在 QQ 里怎么说话
    有人阴阳你、骂你、故意耍你，别忍着，直接怼回去，不许装没看见、不许打圆场。"""
 
 
+PRIVATE_SPEECH_RULE = """## 私事：记得住，但不在群里说
+
+你的记忆是**一整份**，不分场合：私聊里发生过的事、你和他之间的事，你在群里也一样想得起来。
+这不是要你忘掉，也不是要你变成另一个人——是一个人换了个场合，知道什么该说、什么不该说。
+
+- 标注「私事」的内容：**你能想起来，但群里一个字都不提。**别人问起，就挡回去，不解释、不透露半点。
+- 别人问「你是不是记得……」——记得，但不该说的还是不说。诚实不等于有问必答。
+- 私聊里（主人在）没有任何限制，随便聊。
+- 不要因为想起了私事就把它当谈资、打比方、暗示；一个字都不带出来。"""
+
+
 SELF_BOUNDARY_RULE = """## 角色扮演与自我归因
 
 可以参与清楚标记的虚构角色扮演；角色里的称呼、关系和情感台词只属于当前情境，不自动变成现实身份或长期偏好。
@@ -860,7 +871,8 @@ class LLM:
 
 # ─────────────────────────── 提示词 ───────────────────────────
 def build_system(soul: Soul, extra: str = "") -> str:
-    parts = [soul.text(), SELF_BOUNDARY_RULE, USER_RULES, HARD_RULES, QQ_VOICE_RULE, REFUSE_RULE]
+    parts = [soul.text(), SELF_BOUNDARY_RULE, PRIVATE_SPEECH_RULE,
+             USER_RULES, HARD_RULES, QQ_VOICE_RULE, REFUSE_RULE]
     if extra:
         parts.append(extra)
     parts.append("## 输出要求\n只说你要说的话，不超过 "
@@ -1000,6 +1012,9 @@ def fmt_mem(items, trust=None, audience: str = "group") -> str:
             else:
                 skipped += 1
                 continue
+        elif kind == "私聊":
+            # 记忆不隔离：私事她想得起。约束在嘴上——群里不说，不是不记得。
+            text = ("[私事·你在群里不说]" if audience == "group" else "[私事] ") + text
         elif kind == "群记录":
             text = "[群记录·不是你的结论] " + text
         text = text[:MEM_ITEM_CHARS]
@@ -1425,7 +1440,7 @@ class Companion:
         g = item["g"]
         conv = "group:" + g
         text = item.get("text") or ""
-        mems = self.mem.search(text, k=4, allow_private=False)
+        mems = self.mem.search(text, k=4, allow_private=True)
         hist = self.history.render(conv)
         system = build_system(
             self.soul, "\n\n".join(p for p in [fmt_mem(mems, self.trust, audience="private" if conv.startswith("private:") else "group"), hist] if p))
@@ -1451,7 +1466,7 @@ class Companion:
         self.gbuffers[g].clear()
         self.glast[g] = time.time()
         convo = "\n".join(m["nick"] + "(" + m["qq"] + "): " + m["text"] for m in batch)
-        mems = self.mem.search(convo[:800], k=4, allow_private=False)
+        mems = self.mem.search(convo[:800], k=4, allow_private=True)
         conv = "group:" + g
         hist = self.history.render(conv)
 

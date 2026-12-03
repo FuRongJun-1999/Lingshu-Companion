@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """人格偏移边界：合成角色扮演不升级为真实身份/稳定偏好。"""
 import asyncio
+import pathlib
+
 import qq_bridge as q
 
 
@@ -248,3 +250,31 @@ def test_branch_sync_covers_every_leaf(tmp_path, monkeypatch):
     # 全部指针可解析
     ids = [ln.split()[1] for ln in branch.splitlines() if ln.startswith("- person_qq_")]
     assert all(cg.get(i) for i in ids)
+
+def test_private_memory_is_visible_in_group_but_marked_unspeakable():
+    """人格不分裂：私事在群里也记得住，只是不许说。"""
+    items = [_node("他昨天说想我", ["qq", "private", "diary"])]
+    block = q.fmt_mem(items, FakeTrust({}), audience="group")
+    assert "他昨天说想我" in block          # 记得住
+    assert "私事·你在群里不说" in block      # 但标记为不许说
+
+
+def test_private_memory_in_private_chat_has_no_warning():
+    items = [_node("他昨天说想我", ["qq", "private", "diary"])]
+    block = q.fmt_mem(items, FakeTrust({}), audience="private")
+    assert "他昨天说想我" in block
+    assert "群里不说" not in block
+
+
+def test_private_speech_rule_is_in_every_system_prompt(tmp_path):
+    soul = q.Soul(tmp_path / "missing.md")
+    system = q.build_system(soul)
+    assert "记得住，但不在群里说" in system
+    assert "私事" in system
+    assert "不是要你忘掉" in system
+
+
+def test_group_path_retrieves_private_memory():
+    """检索不再按会话隔离——隔离在嘴上，不在记忆里。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "allow_private=False" not in src
