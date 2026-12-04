@@ -1797,8 +1797,8 @@ class Companion:
             self.soul, "\n\n".join(
                 p for p in [self.self_block(
                                 "private" if conv.startswith("private:") else "group"),
-                            self.recall_block(conv, convo[:400]),
-                            self.corpus.block(convo[:400]),
+                            self.recall_block(conv, text),
+                            self.corpus.block(text),
                             fmt_mem(mems, self.trust,
                                     audience="private" if conv.startswith("private:") else "group"),
                             hist] if p))
@@ -2254,8 +2254,11 @@ async def bucket_worker(c):
     """
     while True:
         try:
+            # 顺序要紧：sys.path 是在 mem.cg() 里插进 md_cg 的，
+            # 先 import 再 cg() 会 ModuleNotFoundError（实测 10:48、11:16 两次）。
+            cg = c.mem.cg()
             from md_cg import bucketindex as _bi
-            r = _bi.maybe_auto_rebuild(c.mem.cg(), interval_h=3, background=True)
+            r = _bi.maybe_auto_rebuild(cg, interval_h=3, background=True)
             if r.get("rebuilt"):
                 log("桶索引", "已重建")
         except Exception as e:

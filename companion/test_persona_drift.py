@@ -682,3 +682,23 @@ def test_lookup_rule_reads_like_speech_not_a_tool():
 def test_lookup_rule_rides_along_in_every_system_prompt():
     soul = q.Soul(q.SOUL_PATH)
     assert "想不起来的时候怎么办" in q.build_system(soul, "")
+
+def test_no_handler_uses_an_unbound_name():
+    """handle_at 里把 text 写成 convo，每次 @ 都 NameError 摔掉，没人发现。
+
+    这里用 AST 扫：handler 里引用的局部名，必须是自己赋过的或参数，
+    否则就是拼错了。只看几个高频易错名，够用。
+    """
+    import ast
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    risky = {"convo", "conv", "text", "batch", "reply"}
+    for fn in ast.walk(ast.parse(src)):
+        if not (isinstance(fn, ast.AsyncFunctionDef) and fn.name.startswith("handle_")):
+            continue
+        assigned = {n.id for n in ast.walk(fn)
+                    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+        params = {a.arg for a in fn.args.args}
+        used = {n.id for n in ast.walk(fn)
+                if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+        stray = (used - assigned - params) & risky
+        assert not stray, fn.name + " 用了未定义的名字: " + str(stray)
