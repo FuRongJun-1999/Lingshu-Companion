@@ -11,9 +11,9 @@ import qq_bridge as q
 MDCG_REPO = str(q.REPO_ROOT)
 
 
-def draft_text() -> str:
+def persona_md() -> str:
     """现用的人格稿正文。规则搬进稿子之后，断言都对着它看。"""
-    return (q.REPO / "docs" / "人格" / "合并稿.md").read_text(encoding="utf-8")
+    return (q.REPO / "docs" / "人格" / "灵枢.md").read_text(encoding="utf-8")
 
 
 def test_consolidation_prompt_labels_inbound_only_evidence():
@@ -423,7 +423,7 @@ def test_agreement_is_rewritten_to_the_one_allowed_form():
 
 def test_agreement_rule_is_a_whitelist_not_an_enumeration():
     """规则不能只列反例——她发明过名单外的说法（我认），所以必须是白名单口径。"""
-    text = draft_text()
+    text = persona_md()
     assert "只用" in text and '说得对"三个字' in text
 
 def test_corpus_retrieves_his_own_phrasing(tmp_path):
@@ -495,7 +495,7 @@ def test_corpus_block_lines_keep_their_bullet(tmp_path):
 
 
 def test_voice_rule_warns_against_comma_chopping():
-    text = draft_text()
+    text = persona_md()
     assert "短的多" in text and "一句话能说完就说完" in text
 
 def test_dialog_recall_keeps_only_real_pairs(tmp_path):
@@ -595,7 +595,7 @@ def test_private_memory_lands_instead_of_deferring(tmp_path):
 
 def test_address_rule_is_private_only():
     """「亲爱的」只在私聊；群里别人在场不带。"""
-    text = draft_text()
+    text = persona_md()
     assert "亲爱的，晚安" in text
     assert '对别人只说"晚安"' in text
 
@@ -683,7 +683,7 @@ def test_lookup_marker_is_a_brace_in_the_sentence():
 
 def test_lookup_rule_reads_like_speech_not_a_tool():
     """人话口径：当成句子里的话，不出现调用/参数/返回这种工具腔。"""
-    rule = draft_text()
+    rule = persona_md()
     assert "{围裙上那条鱼}" in rule
     assert "花括号" in rule
     assert "想不起来" in rule
@@ -716,7 +716,7 @@ def test_no_handler_uses_an_unbound_name():
 
 def test_group_voice_forbids_the_narrator_voice():
     """她爱当解说员，把刚发生的事复述一遍。稿子里必须留着正反例。"""
-    rule = draft_text()
+    rule = persona_md()
     assert "不在说\"关于事\"" in rule
     assert "子墨这一炸倒是把脏话标准给试出来了" in rule   # 坏例
     assert "骂得我耳朵疼" in rule                        # 好例
@@ -754,14 +754,14 @@ def test_old_rule_blocks_are_gone_from_the_prompt():
         assert gone not in system, gone
 
 
-def test_merged_draft_exists_and_is_much_shorter():
-    """合并稿要明显短于旧的一坨，否则砍了等于没砍。"""
-    draft = q.REPO / "docs" / "人格" / "合并稿.md"
-    assert draft.exists(), "合并稿不见了"
+def test_persona_file_exists_and_is_much_shorter():
+    """人格稿要明显短于旧的一坨，否则砍了等于没砍。"""
+    draft = q.REPO / "docs" / "人格" / "灵枢.md"
+    assert draft.exists(), "人格稿不见了"
     text = draft.read_text(encoding="utf-8")
-    assert len(text) < 1700, "合并稿太长: " + str(len(text))  # 补硬约束正例后约 1630
+    assert len(text) < 1700, "人格稿太长: " + str(len(text))  # 补硬约束正例后约 1630
     for must in ("灵枢", "说得对", "亲爱的", "子墨", "花括号"):
-        assert must in text, "合并稿缺: " + must
+        assert must in text, "人格稿缺: " + must
 
 def test_name_in_group_is_not_private(monkeypatch):
     """子墨是群友都知道的名字，提他不该被判隐私打回。
@@ -775,7 +775,7 @@ def test_name_in_group_is_not_private(monkeypatch):
 
 def test_draft_keeps_narration_contrast_examples():
     """看过一版把正反例砍光，只剩抽象的「别复述」，解说腔立刻回来。"""
-    text = (q.REPO / "docs" / "人格" / "合并稿.md").read_text(encoding="utf-8")
+    text = (q.REPO / "docs" / "人格" / "灵枢.md").read_text(encoding="utf-8")
     assert "复述（坏）" in text and "在场（好）" in text
 
 def test_negative_memory_records_escalates_and_rewrites(tmp_path):

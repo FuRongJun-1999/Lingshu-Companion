@@ -937,11 +937,11 @@ def wants_long(text: str) -> bool:
     return any(k in t for k in LONG_TRIGGERS)
 
 
-#: 人格稿：默认就用 docs/人格/合并稿.md（使用者 2026-12-04 亲手改定的那版）。
+#: 人格稿：默认就用 docs/人格/灵枢.md（使用者 2026-12-04 亲手改定、次日转正的正式稿）。
 #: 原来的六块规则（使用者规矩/群规/私事/归因/两条不许破/群外人）已经被稿子收进去，
 #: 代码里不再留；旧块原文在 docs/人格/旧规则合集.md，要回退去看那份。
 #: QQ_PERSONA 可指另一份 md 做对照；QQ_PERSONA_LEGACY=1 回到只吃灵魂文件的旧样子。
-PERSONA_FILE = REPO / "docs" / "人格" / "合并稿.md"
+PERSONA_FILE = REPO / "docs" / "人格" / "灵枢.md"
 PERSONA_OVERRIDE = os.environ.get("QQ_PERSONA") or ""
 PERSONA_LEGACY = os.environ.get("QQ_PERSONA_LEGACY") in ("1", "true", "yes")
 
