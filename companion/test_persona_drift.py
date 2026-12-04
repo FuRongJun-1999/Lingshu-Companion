@@ -401,3 +401,17 @@ def test_reflection_prompt_separates_intimate_material():
     assert "不许混进上面四类" in q.REFLECT_PROMPT
     assert "凡描述身体反应或身体感受的内容，一律归 private_notes" in q.REFLECT_PROMPT
     assert "likes 只收非身体层面的偏好" in q.REFLECT_PROMPT
+
+def test_agreement_is_rewritten_to_the_one_allowed_form():
+    """「我认」当赞同用 -> 改成「说得对」；别的用法不动。"""
+    assert q.finalize_reply("这句我认，便宜不便宜得看总花销") \
+        == "这句说得对，便宜不便宜得看总花销"
+    assert q.finalize_reply("我认") == "说得对"
+    for keep in ("我认她是我朋友", "我认真说说", "我认为这样", "我认得下", "我认识他"):
+        assert q.finalize_reply(keep) == keep, keep
+
+
+def test_agreement_rule_is_a_whitelist_not_an_enumeration():
+    """规则不能只列反例——她发明过名单外的说法（我认），所以必须是白名单口径。"""
+    assert "只有一种写法：「说得对」这四个字" in q.USER_RULES
+    assert "这条是白名单，不是举例" in q.USER_RULES
