@@ -588,3 +588,27 @@ def test_address_rule_is_private_only():
     assert "私聊叫我「亲爱的」" in q.USER_RULES
     assert "亲爱的，晚安" in q.USER_RULES
     assert "群里别人在场就不带" in q.USER_RULES
+
+def test_json_reply_is_unwrapped_to_plain_text():
+    """群里问「直接回一句」，模型却出整理 JSON —— 出口要把人话捞回来。"""
+    assert q.unwrap_json_reply('{"reply":"说得对"}') == "说得对"
+    assert q.unwrap_json_reply('{"summary":"在聊入机","speakers":["甲：一"]}') == "在聊入机"
+    assert q.unwrap_json_reply('{"speakers":["甲：一","乙：二"]}') == "甲：一；乙：二"
+    # 不是 JSON 就原样
+    assert q.unwrap_json_reply("正常一句话") == "正常一句话"
+    # 认不出字段就别硬编
+    assert q.unwrap_json_reply('{"other":1}') == '{"other":1}'
+
+
+def test_truncated_json_reply_still_yields_something():
+    """实况就是被 max_tokens 切断的 —— 截断也必须捞得出人话。"""
+    cut = '{"summary":"在聊入机互通能接哪些端","speakers":["缘定奈何：说变态",'
+    assert q.unwrap_json_reply(cut) == "在聊入机互通能接哪些端"
+    assert q.unwrap_json_reply('{"reply":"说得对，这不叫变态"') == "说得对，这不叫变态"
+
+
+def test_group_digest_asks_for_enough_tokens():
+    """五字段 JSON 要 summary+speakers+reply+friend+blacklist，400 token 装不下会截断。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    i = src.index("五个字段")
+    assert "max_tokens=900" in src[i:i + 400]

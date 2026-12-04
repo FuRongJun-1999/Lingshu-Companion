@@ -923,6 +923,72 @@ class LLM:
 
 
 # ─────────────────────────── 提示词 ───────────────────────────
+#: 群里那套整理 JSON 的字段，按这个顺序当"她其实想说的话"
+JSON_REPLY_KEYS = ("reply", "summary", "speakers")
+
+
+def _unescape(raw: str) -> str:
+    """把 JSON 字符串字面量还原成文本。别用 unicode_escape——它按 latin-1 解，中文会烂。"""
+    try:
+        return json.loads('"' + raw + '"')
+    except Exception:
+        return raw
+
+
+def _scrape_json_field(text: str) -> str:
+    """从不完整的 JSON 文本里按字段抠内容，抠不到给空串。"""
+    for key in JSON_REPLY_KEYS:
+        m = re.search(r'"' + key + r'"\s*:\s*"((?:[^"\\]|\\.)*)"', text)
+        if m:
+            return _unescape(m.group(1))
+        # speakers 是数组：把已抽到的元素拼起来
+        m = re.search(r'"' + key + r'"\s*:\s*\[(.*)', text, re.S)
+        if m:
+            items = re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))
+            if items:
+                return "；".join(_unescape(x) for x in items)
+    return ""
+
+
+def unwrap_json_reply(text: str) -> str:
+    """回复整条是 JSON 时拆回人话。
+
+    实况（2026-12-04 群 @）：问的是"直接回他一句"，模型却照群整理格式输出了一份
+    {"summary":...,"speakers":[...]}，还是被 max_tokens 截断的；解析失败后
+    整串 JSON 原样发进了群。所以出口按字段捞人话：reply > summary > speakers，
+    一个都捞不到就原样返回，交给验收去打回。
+    """
+    t = (text or "").strip()
+    if not t.startswith("{"):
+        return t
+    try:
+        data = json.loads(t)
+    except Exception:
+        data = None
+    # 截断的 JSON 解不出来——但它才是实况（就是被 max_tokens 切断的）。
+    # 这里不要求合法，直接按字段抠；抠不到再退到"取最外层花括号"。
+    if not isinstance(data, dict):
+        got = _scrape_json_field(t)
+        if got:
+            return got
+        m = re.search(r"\{.*\}", t, re.S)
+        if not m:
+            return t
+        try:
+            data = json.loads(m.group())
+        except Exception:
+            return t
+    if not isinstance(data, dict):
+        return t
+    for key in JSON_REPLY_KEYS:
+        v = data.get(key)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+        if isinstance(v, list) and v:
+            return "；".join(str(x) for x in v if str(x).strip())
+    return t
+
+
 def build_system(soul: Soul, extra: str = "") -> str:
     parts = [soul.text(), SELF_BOUNDARY_RULE, PRIVATE_SPEECH_RULE,
              USER_RULES, HARD_RULES, QQ_VOICE_RULE, REFUSE_RULE]
@@ -1570,6 +1636,7 @@ class Companion:
             cand = finalize_reply(raw[:REPLY_MAX_CHARS * 3])
             if not cand:
                 return None
+            cand = unwrap_json_reply(cand)
             ok, reason = await self.review_output(cand, allow_owner_refs)
             if ok:
                 return cand
@@ -1671,7 +1738,9 @@ class Companion:
                 "friend 只在明显值得长期记时才填，宁缺勿滥。"
                 "blacklist 只在明确冒犯/骚扰时才填。都以你自己的判断为准。")
 
-        raw = self.llm.chat(system, user)
+        # 这轮要出 summary + speakers + reply + friend + blacklist 五个字段，
+        # 默认 400 token 装不下，JSON 会在中途断掉 → 解析失败（实测 10-24、10-28 三连败）。
+        raw = self.llm.chat(system, user, max_tokens=900)
         if raw.startswith("__ERR__"):
             self.stats["errors"] += 1
             log("LLM失败", raw[:160])
