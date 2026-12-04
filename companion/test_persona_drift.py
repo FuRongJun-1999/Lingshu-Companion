@@ -582,3 +582,9 @@ def test_private_memory_lands_instead_of_deferring(tmp_path):
     kept = cg.remember_gated("qq_priv_c", body2, layer="contextual", session="t",
                              importance_hint=q.KEEP_IMPORTANT)
     assert kept.get("verdict") == "ACCEPT", kept.get("verdict")
+
+def test_address_rule_is_private_only():
+    """「亲爱的」只在私聊；群里别人在场不带。"""
+    assert "私聊叫我「亲爱的」" in q.USER_RULES
+    assert "亲爱的，晚安" in q.USER_RULES
+    assert "群里别人在场就不带" in q.USER_RULES
