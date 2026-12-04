@@ -2,6 +2,7 @@
 """人格偏移边界：合成角色扮演不升级为真实身份/稳定偏好。"""
 import asyncio
 import pathlib
+import sys
 
 import qq_bridge as q
 
@@ -486,3 +487,49 @@ def test_corpus_block_lines_keep_their_bullet(tmp_path):
 
 def test_voice_rule_warns_against_comma_chopping():
     assert "别句句都用逗号切" in q.QQ_VOICE_RULE
+
+def test_dialog_recall_keeps_only_real_pairs(tmp_path):
+    """只认「他说…她答…」的原文；人物卡、摘要术语不同，学不到口气。"""
+    import json as _j
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    from md_cg import bucketindex
+    import recall_dialog as rd
+
+    cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
+    cg.add(node_id="qq_priv_1_2383", layer="contextual",
+           content="# 功能名：私聊对话\n# 子功能：他说「叫你妈妈奇怪吗」，她答「还行吧，有点怪」")
+    cg.add(node_id="person_qq_1", layer="contextual",
+           content="# 功能名：群友 甲\n# 子功能：这人爱问技术")
+    bucketindex.build(cg)
+    block, stat = rd.recall(cg, "private:1935852383", "妈妈")
+    assert "叫你妈妈奇怪吗" in block
+    assert "群友 甲" not in block
+    assert stat["kept"] == 1
+
+
+def test_dialog_recall_respects_the_token_budget(tmp_path):
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    from md_cg import bucketindex
+    import recall_dialog as rd
+
+    cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
+    for i in range(30):
+        cg.add(node_id="qq_priv_%02d_2383" % i, layer="contextual",
+               content="# 功能名：私聊对话\n# 子功能：他说「摸头第%d回」，她答「摸了第%d回头」" % (i, i))
+    bucketindex.build(cg)
+    block, stat = rd.recall(cg, "private:1935852383", "摸头", budget_tokens=200)
+    # 200 token / 0.7 = 285 字预算，留得下几条但留不下 30 条
+    assert 1 <= stat["kept"] < 30
+    assert stat["chars"] <= 320
+
+
+def test_dialog_recall_degrades_to_empty(tmp_path):
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    import recall_dialog as rd
+    cg = MdCGOS(str(tmp_path / "empty"), autoflush=1)
+    block, stat = rd.recall(cg, "private:1", "随便")
+    assert block == ""
+    assert not stat["err"] or stat["err"]

@@ -63,6 +63,7 @@ OWNER_QQ = str(_CFG.get("ownerQQ") or "")
 OWNER_NAME = str(_CFG.get("ownerName") or "主人")
 SELF_QQ = str(_CFG.get("selfQQ") or "")
 from corpus import Corpus
+from recall_dialog import recall as recall_dialog
 
 SESSION = "qq-companion"
 
@@ -1450,6 +1451,7 @@ class Companion:
         system = build_system(self.soul, "\n\n".join(
             p for p in [self.self_block(
                             "private" if conv.startswith("private:") else "group"),
+                        self.recall_block(conv, text),
                         self.corpus.block(text),
                         fmt_mem(mems, self.trust,
                                 audience="private" if conv.startswith("private:") else "group"),
@@ -1475,6 +1477,20 @@ class Companion:
         self.log_private(qq, text, reply)
         await self.maybe_compress(conv)
         log("私聊", nick + " → " + reply[:40])
+
+    def recall_block(self, conv: str, query: str) -> str:
+        """回复前自动翻旧账：她以前碰上类似的是怎么说的。
+
+        使用者 2026-12-04：她说之前根本不找记忆，学不到话。因此这一步在
+        **代码里强制触发**，不靠模型自觉。预算 2000 token（recall_dialog 内部按字符折算）。
+        取不到就返回空串，不挡回复。
+        """
+        block, stat = recall_dialog(self.mem.cg(), conv, query)
+        if stat.get("err"):
+            log("翻旧账", "失败 " + stat["err"])
+        elif block:
+            log("翻旧账", conv + " 命中 " + str(stat["kept"]) + " 对 / " + str(stat["chars"]) + " 字")
+        return block
 
     async def review_output(self, text: str, allow_owner_refs: bool = False):
         """专项验收模型：只看要发出去的那一句，不看上下文会话。
@@ -1589,6 +1605,7 @@ class Companion:
             self.soul, "\n\n".join(
                 p for p in [self.self_block(
                                 "private" if conv.startswith("private:") else "group"),
+                            self.recall_block(conv, convo[:400]),
                             self.corpus.block(convo[:400]),
                             fmt_mem(mems, self.trust,
                                     audience="private" if conv.startswith("private:") else "group"),
@@ -1623,6 +1640,7 @@ class Companion:
             self.soul, "\n\n".join(
                 p for p in [self.self_block(
                                 "private" if conv.startswith("private:") else "group"),
+                            self.recall_block(conv, convo[:400]),
                             self.corpus.block(convo[:400]),
                             fmt_mem(mems, self.trust,
                                     audience="private" if conv.startswith("private:") else "group"),
@@ -2032,6 +2050,23 @@ async def reflect_worker(c):
             log("反思失败", type(e).__name__ + ": " + str(e)[:120])
 
 
+async def bucket_worker(c):
+    """维护桶索引：不建索引，日桶召回就是空的，翻旧账会静默失效。
+
+    引擎自带 maybe_auto_rebuild（过了间隔才重建、后台线程、防重入），
+    这里只负责按 3 小时叫一次——它自己会判「还新鲜，不动」。
+    """
+    while True:
+        try:
+            from md_cg import bucketindex as _bi
+            r = _bi.maybe_auto_rebuild(c.mem.cg(), interval_h=3, background=True)
+            if r.get("rebuilt"):
+                log("桶索引", "已重建")
+        except Exception as e:
+            log("桶索引失败", type(e).__name__ + ": " + str(e)[:100])
+        await asyncio.sleep(3 * 3600)
+
+
 async def sleep_worker(c):
     """睡眠期每 30 分钟整理一次；醒着时待命不动。"""
     while True:
@@ -2161,6 +2196,7 @@ async def main():
     asyncio.create_task(heartbeat(c))
     asyncio.create_task(at_worker(c))
     asyncio.create_task(sleep_worker(c))
+    asyncio.create_task(bucket_worker(c))
     asyncio.create_task(reflect_worker(c))
     try:
         await c.bot.run()
