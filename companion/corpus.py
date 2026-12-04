@@ -54,7 +54,8 @@ class Corpus:
                         r = json.loads(line)
                     except Exception:
                         continue
-                    t = str(r.get("text") or "").strip()
+                    # 换行先压平：多行句子进 "- " 列表时会断行、丢前缀
+                    t = re.sub(r"\s*\n+\s*", " ", str(r.get("text") or "")).strip()
                     if len(t) < MIN_LEN:
                         continue
                     self.rows.append({"t": t[:MAX_CHARS], "w": weight,
@@ -89,10 +90,20 @@ class Corpus:
         return out
 
     def block(self, query: str, k: int = K) -> str:
-        """注入用的段落。取不到就给空串，让调用方省掉这段。"""
+        """注入用的段落。取不到就给空串，让调用方省掉这段。
+
+        有一条**硬性偏好**：至少给一句长句（>=35 字）。
+        实测她的话比他的短一半、逗号片段中位 6 字（他 15 字），
+        短句她不缺，缺的是把话说完的长句——样本得照着缺口给。
+        """
         hits = self.search(query, k)
         if not hits:
             return ""
+        if not any(len(h) >= 35 for h in hits):
+            for cand in self.search(query, k * 6):
+                if len(cand) >= 35 and cand not in hits:
+                    hits.append(cand)
+                    break
         head = "## 他平时是这么说话的（原句，照这个口气）"
         body = "\n- ".join(hits)
         return (head + "\n- " + body + "\n"

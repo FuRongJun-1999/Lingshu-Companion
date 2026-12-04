@@ -455,3 +455,34 @@ def test_chat_source_outranks_work_source(tmp_path):
     from corpus import Corpus
     c = Corpus(d)
     assert c.search("摸摸头", 2)[0].startswith("摸摸头哦")
+
+def test_corpus_block_always_carries_one_long_line(tmp_path):
+    """她的话比他的短一半，样本必须补长句——短句她不缺。"""
+    import json as _j
+    d = tmp_path / "corpus"
+    d.mkdir()
+    rows = [{"text": "摸摸头"}, {"text": "嗯好"},
+            {"text": "我回来啦。摸摸头，今天的直播结束了，这是给你带的甜品棒棒糖，下次还有想吃的和我说一声就好，我给你带"}]
+    (d / "chat_user.jsonl").write_text(
+        "".join(_j.dumps(r, ensure_ascii=False) + chr(10) for r in rows), encoding="utf-8")
+    from corpus import Corpus
+    block = Corpus(d).block("摸摸头")
+    assert any(len(l) >= 35 for l in block.splitlines() if l.startswith("- "))
+
+
+def test_corpus_block_lines_keep_their_bullet(tmp_path):
+    """多行原文压平后不能丢掉 "- " 前缀，否则列表断行。"""
+    import json as _j
+    d = tmp_path / "corpus"
+    d.mkdir()
+    (d / "chat_user.jsonl").write_text(
+        _j.dumps({"text": "第一句在这里\n第二句也在这里"}, ensure_ascii=False) + chr(10),
+        encoding="utf-8")
+    from corpus import Corpus
+    for line in Corpus(d).block("句").splitlines():
+        if "句" in line:
+            assert line.startswith("- "), line
+
+
+def test_voice_rule_warns_against_comma_chopping():
+    assert "别句句都用逗号切" in q.QQ_VOICE_RULE
