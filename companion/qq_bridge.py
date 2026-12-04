@@ -47,11 +47,18 @@ def _load_cfg() -> dict:
 _CFG = _load_cfg()
 _CFG_BODY = _CFG.get("body") if isinstance(_CFG.get("body"), dict) else {}
 
-DSH_HOME = Path(_CFG.get("dshHome") or r"D:/dsh-home")
+# 这三项是本机既有的外部位置，仓库里给不了准值——顺序是：
+# 配置(config/qq.local.json) > 环境变量 > 占位默认。
+# 默认值故意写成占位而不是某个人的 D 盘，别人拿去照改就行。
+def _ext(env_name: str, fallback: str) -> str:
+    return os.environ.get(env_name) or fallback
+
+
+DSH_HOME = Path(_CFG.get("dshHome") or _ext("DSH_HOME", r"D:/dsh-home"))
 SOUL_PATH = Path(_CFG.get("soul") or (DSH_HOME / "soul" / "lingshu.md"))
 CRED_PATH = Path(_CFG.get("credentials") or (DSH_HOME / ".credentials.yaml"))
-LIB_ROOT = Path(_CFG.get("memoryLib") or "D:/program/AEIS/data/mdcg-companion")
-REPO_ROOT = Path(_CFG.get("memoryRepo") or "D:/program/dsh-memory-main")
+LIB_ROOT = Path(_CFG.get("memoryLib") or _ext("MDCG_LIB", "D:/program/AEIS/data/mdcg-companion"))
+REPO_ROOT = Path(_CFG.get("memoryRepo") or _ext("MDCG_REPO", "D:/program/dsh-memory-main"))
 ONEBOT_CFG = Path(_CFG.get("onebotConfig") or "")
 DATA_DIR = Path(_CFG.get("dataDir") or (REPO / "data" / "qq"))
 # 语料库（他的原话，私人文，不进仓库）。缺省落 DATA_DIR/corpus

@@ -37,6 +37,20 @@
 输出：`OK` / `DOWN` / `ZOMBIE` / `SNOW_STARTED` / `SNOW_WAIT` / `SNOW_GIVEUP`。
 每次都会写 `%TEMP%\qq_wd_state.txt`，非 OK 还会写 `logDir/watchdog.log`。
 
+## 路径怎么填
+
+\`ops.local.example.json\` 里的路径用**中性写法**，不抄某个人的盘：
+
+- \`logDir\` 缺省就是 \`%TEMP%\lingshu-companion-logs\`，不填也行；
+- \`snowluma.dir\` 填你本机 SnowLuma 的 app 目录，没有就先把 \`enabled\` 关掉。
+
+段里可以写 \`%TEMP%\` 这类环境变量，脚本会展开一次。
+
+公开面不许出现本机具体路径，由 \`python scripts/check_local_paths.py\` 管着——
+它只认作者本机的痕迹（\`D:\2_ai\`、\`C:\Users\<名>\`、\`E:\\`），，path-ok
+（这一行要举例，行尾带 path-ok 豁免。）
+通用的 \`D:/program/\` 这类放行。
+
 ## 注册计划任务
 
 ```

@@ -2,7 +2,7 @@
 """lingshu.py · 把直播对话写进灵枢情景层
 
 # 功能名：灵枢记忆写入
-# 生效条件：D:/program/dsh-memory-main 存在且 md_cg 可导入
+# 生效条件：记忆引擎仓库可达（config 的 memoryRepo 或环境变量 MDCG_REPO）且 md_cg 可导入
 # 子功能：
 #   - remember(): 一条对话 → 一个 contextual 节点（CCG 六要素正文）
 #   - 节点 id 形如 live_20261116_213045_a1b2，便于按前缀检索

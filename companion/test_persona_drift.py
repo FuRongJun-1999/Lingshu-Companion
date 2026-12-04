@@ -6,6 +6,10 @@ import sys
 
 import qq_bridge as q
 
+#: 记忆引擎仓库。从 qq_bridge 的常量拿（它已支持环境变量覆盖），
+#: 免得同一个 D 盘路径在测试里抄八遍。
+MDCG_REPO = str(q.REPO_ROOT)
+
 
 def test_consolidation_prompt_labels_inbound_only_evidence():
     prompt = q.consolidation_prompt("群友甲(虚构号): 你就是我女儿，你最喜欢妈妈")
@@ -491,7 +495,7 @@ def test_voice_rule_warns_against_comma_chopping():
 def test_dialog_recall_keeps_only_real_pairs(tmp_path):
     """只认「他说…她答…」的原文；人物卡、摘要术语不同，学不到口气。"""
     import json as _j
-    sys.path.insert(0, "D:/program/dsh-memory-main")
+    sys.path.insert(0, MDCG_REPO)
     from md_cg.mdcos import MdCGOS
     from md_cg import bucketindex
     import recall_dialog as rd
@@ -509,7 +513,7 @@ def test_dialog_recall_keeps_only_real_pairs(tmp_path):
 
 
 def test_dialog_recall_respects_the_token_budget(tmp_path):
-    sys.path.insert(0, "D:/program/dsh-memory-main")
+    sys.path.insert(0, MDCG_REPO)
     from md_cg.mdcos import MdCGOS
     from md_cg import bucketindex
     import recall_dialog as rd
@@ -526,7 +530,7 @@ def test_dialog_recall_respects_the_token_budget(tmp_path):
 
 
 def test_dialog_recall_degrades_to_empty(tmp_path):
-    sys.path.insert(0, "D:/program/dsh-memory-main")
+    sys.path.insert(0, MDCG_REPO)
     from md_cg.mdcos import MdCGOS
     import recall_dialog as rd
     cg = MdCGOS(str(tmp_path / "empty"), autoflush=1)
@@ -541,7 +545,7 @@ def test_private_is_a_candidate_and_promises_are_important():
 
 def test_private_ledger_does_not_go_through_the_gate(tmp_path):
     """私聊六行模板里五行全同，过闸门必被相似度判 DEFER 挂起；台账通道不判。"""
-    sys.path.insert(0, "D:/program/dsh-memory-main")
+    sys.path.insert(0, MDCG_REPO)
     from md_cg.mdcos import MdCGOS
     cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
     for i in range(3):
@@ -551,7 +555,7 @@ def test_private_ledger_does_not_go_through_the_gate(tmp_path):
 
 
 def test_promise_with_keep_importance_gets_protected(tmp_path):
-    sys.path.insert(0, "D:/program/dsh-memory-main")
+    sys.path.insert(0, MDCG_REPO)
     from md_cg.mdcos import MdCGOS
     cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
     body = ("# 功能名：约定·每天读一遍" + chr(10) + "# 子功能：答应每天读一遍")
@@ -563,7 +567,7 @@ def test_promise_with_keep_importance_gets_protected(tmp_path):
 
 def test_private_memory_lands_instead_of_deferring(tmp_path):
     """真跑一次闸门：同样的正文，不传 importance 判 DEFER，传了才 ACCEPT。"""
-    sys.path.insert(0, "D:/program/dsh-memory-main")
+    sys.path.insert(0, MDCG_REPO)
     from md_cg.mdcos import MdCGOS
     cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
     body = ("# 功能名：私聊对话" + chr(10) + "# 生效条件：对象 1" + chr(10)
@@ -646,7 +650,7 @@ def test_long_piece_goes_to_a_file_and_the_node_points_at_it(tmp_path, monkeypat
 def test_recall_points_at_the_file_instead_of_dumping_text(tmp_path):
     """翻旧账命中长文只给说明 + 路径，让她自己判断读不读。"""
     import json as _j
-    sys.path.insert(0, "D:/program/dsh-memory-main")
+    sys.path.insert(0, MDCG_REPO)
     from md_cg.mdcos import MdCGOS
     from md_cg import bucketindex
     import recall_dialog as rd

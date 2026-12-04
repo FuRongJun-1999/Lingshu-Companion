@@ -16,7 +16,7 @@ import argparse
 import pathlib
 import sys
 
-sys.path.insert(0, "D:/program/dsh-memory-main")
+sys.path.insert(0, str(__import__("os").environ.get("MDCG_REPO", "D:/program/dsh-memory-main")))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import qq_bridge as q
 

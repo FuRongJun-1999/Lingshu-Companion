@@ -37,13 +37,15 @@ $port = 3001
 if ($cfg -and $cfg.onebotPort) { $port = [int]$cfg.onebotPort }
 $python = 'python'
 if ($cfg -and $cfg.python) { $python = [string]$cfg.python }
+# 配置里允许写 %TEMP% 这种环境变量，展开一次；
+# 样例因此不用把某个人的 D 盘路径抄进去。
 $logDir = Join-Path $env:TEMP 'lingshu-companion-logs'
-if ($cfg -and $cfg.logDir) { $logDir = [string]$cfg.logDir }
+if ($cfg -and $cfg.logDir) { $logDir = [Environment]::ExpandEnvironmentVariables([string]$cfg.logDir) }
 $snowDir = ''
 $snowNode = 'node.exe'
 $snowEntry = 'index.mjs'
 if ($cfg -and $cfg.snowluma -and $cfg.snowluma.enabled) {
-  $snowDir = [string]$cfg.snowluma.dir
+  $snowDir = [Environment]::ExpandEnvironmentVariables([string]$cfg.snowluma.dir)
   if ($cfg.snowluma.node) { $snowNode = [string]$cfg.snowluma.node }
   if ($cfg.snowluma.entry) { $snowEntry = [string]$cfg.snowluma.entry }
 }
