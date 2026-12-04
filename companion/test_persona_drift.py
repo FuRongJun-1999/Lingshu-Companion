@@ -706,3 +706,18 @@ def test_no_handler_uses_an_unbound_name():
                 if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
         stray = (used - assigned - params) & risky
         assert not stray, fn.name + " 用了未定义的名字: " + str(stray)
+
+def test_group_voice_forbids_the_narrator_voice():
+    """她爱当解说员，把刚发生的事复述一遍。规则里必须有这条，且给正反例。"""
+    rule = q.QQ_VOICE_RULE
+    assert "不是解说员" in rule
+    assert "子墨这一炸倒是把脏话标准给试出来了" in rule   # 坏例
+    assert "骂得我耳朵疼" in rule                        # 好例
+    # 子墨是另一个 AI，不是她的嘴
+    assert "子墨是另一个 AI" in rule
+
+
+def test_digest_reply_field_asks_for_first_person():
+    """同一次调用既要总结又要接话，reply 的说明不被带偏才不会写成总结。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert '用「我」说，别复述上面' in src
