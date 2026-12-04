@@ -805,3 +805,27 @@ def test_learn_commands_are_private_only():
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     assert "!负" in src and "!正" in src
     assert 'await self.learn(text, qq)' in src
+
+def test_negative_memory_respects_the_scope(tmp_path):
+    """同一句在不同场合未必都错——无条件拦就是误伤。
+
+    scope=group 的错，私聊必须放行；没写 scope 的处处适用。
+    """
+    import lessons
+    from md_cg.mdcos import MdCGOS
+    lessons.set_root(tmp_path)
+    cg = MdCGOS(str(tmp_path), autoflush=1)
+
+    lessons.record_negative(cg, "敢情", "合着", scope="group")
+    lessons.record_negative(cg, "敢情", "合着", scope="group")
+    assert lessons.check(cg, "敢情啊", "group")[0] == "rewrite"
+    assert lessons.check(cg, "敢情啊", "private")[0] == ""
+
+    lessons.record_negative(cg, "我认", "说得对")
+    assert lessons.check(cg, "我认", "private")[0] == "block"   # 无条件，处处算
+    lessons.set_root(None)
+
+
+def test_scope_prefix_parses_in_the_command():
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "[群]" in src and "[私]" in src

@@ -1619,6 +1619,7 @@ class Companion:
           !正 这句好            —— 存正记忆
           !负 我认 → 说得对     —— 用词错，给了正确写法
           !负 群里在说……       —— 判断错，没固定写法
+          !负 [群] 敢情 → 合着 —— 只在群里算数，私聊放行（[私] 反之）
         """
         import lessons
         lessons.set_root(self.mem.root if hasattr(self.mem, "root") else LIB_ROOT)
@@ -1634,9 +1635,13 @@ class Companion:
             res = lessons.record_positive(cg, body)
             await self.bot.send_private(qq, "记下了，这句好。" if res.get("ok") else "没记上。")
             return True
+        scope = lessons.SCOPE_ANY
+        for tag, val in (("[群]", "group"), ("[私]", "private")):
+            if body.startswith(tag):
+                scope, body = val, body[len(tag):].strip()
         bad, _, good = body.partition("→")
         kind = lessons.KIND_WORD if good.strip() else lessons.KIND_JUDGE
-        res = lessons.record_negative(cg, bad.strip(), good.strip(), kind)
+        res = lessons.record_negative(cg, bad.strip(), good.strip(), kind, scope=scope)
         if not res.get("ok"):
             await self.bot.send_private(qq, "没记上。")
         elif res.get("escalated"):
@@ -1821,7 +1826,9 @@ class Companion:
             # 负记忆：用词类直接换/打回，判断类只记一笔不拦
             import lessons
             lessons.set_root(LIB_ROOT)
-            _v, _hits = lessons.check(self.mem.cg(), cand)
+            _v, _hits = lessons.check(
+                self.mem.cg(), cand,
+                "private" if conv.startswith("private:") else ("group" if conv else ""))
             if _v == "rewrite":
                 fixed = lessons.apply_rewrite(cand, _hits)
                 if fixed != cand:
