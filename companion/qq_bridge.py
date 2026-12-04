@@ -151,6 +151,11 @@ OUT_BANNED_PHRASES = (
     "这是一个很好的问题", "如果你愿意的话", "还有什么我可以帮你",
 )
 
+#: 私聊对话固定重要度。高于引擎 0.7 的保护线，走「不可遗忘」分支。
+#: 为什么是常量：私聊原话是翻旧账的原料，彼此相似度高是必然的（模板占大半），
+#: 靠启发式算分只会稳定落在 0.5 出头，然后全部 DEFER 丢掉。
+PRIVATE_KEEP = 0.75
+
 FRIEND_MIN_COUNT = 20
 FRIEND_MIN_DAYS = 3
 
@@ -1464,13 +1469,17 @@ class Companion:
             self.stats["blocked"] = self.stats.get("blocked", 0) + 1
             return
         await self.bot.send_private(qq, reply)
+        # importance 必须显式给：私聊对话彼此只差「子功能」一行，模板把相似度顶到
+        # 0.6~0.85 的"半重复"区间 ⇒ 引擎判 DEFER 挂起，而 DEFER 不落盘也没人复核，
+        # 等于每条私聊都被丢掉（实测 0.70~0.74 全 DEFER，_forgetting 里 qq_priv_ 一条不记）。
+        # 0.75 走的是引擎自己的「不可遗忘保护」分支，不是绕闸门：原话历史就是不可丢。
         res = self.mem.write(
             node_id="qq_priv_" + str(int(time.time())) + "_" + qq[-4:],
             content=("# 功能名：私聊对话\n# 生效条件：对象 " + qq + "\n"
                      "# 子功能：他说「" + text[:60] + "」，她答「" + reply[:60] + "」\n"
                      "# 执行：私聊路径\n# 验证方式：已发送\n"
                      "# 不适用条件：非主人不发"),
-            tags=["qq", "private", "diary"])
+            tags=["qq", "private", "diary"], importance=PRIVATE_KEEP)
         if not res.get("ok"):
             log("记忆", "私聊未落库 " + str(res.get("verdict") or res.get("error"))[:80])
         self.history.add(conv, text, reply)

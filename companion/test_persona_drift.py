@@ -533,3 +533,30 @@ def test_dialog_recall_degrades_to_empty(tmp_path):
     block, stat = rd.recall(cg, "private:1", "随便")
     assert block == ""
     assert not stat["err"] or stat["err"]
+
+def test_private_writes_declare_importance_above_the_protection_line():
+    """私聊靠模板撑出的相似度会稳定落进 DEFER 区间，必须显式声明重要度过保护线。"""
+    assert q.PRIVATE_KEEP >= 0.7
+
+
+def test_private_memory_lands_instead_of_deferring(tmp_path):
+    """真跑一次闸门：同样的正文，不传 importance 判 DEFER，传了才 ACCEPT。"""
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
+    body = ("# 功能名：私聊对话" + chr(10) + "# 生效条件：对象 1" + chr(10)
+            + "# 子功能：他说「今天挺好」" + "，她答「我也觉得」" + chr(10)
+            + "# 执行：私聊路径" + chr(10) + "# 验证方式：已发送" + chr(10)
+            + "# 不适用条件：非主人不发")
+    bare = cg.remember_gated("qq_priv_a", body, layer="contextual", session="t")
+    assert bare.get("verdict") == "ACCEPT" or bare.get("verdict") == "DEFER"
+    # 第二条只差一句正文，不给 hint 时应当被相似度拦住
+    body2 = body.replace("今天挺好", "今天有点累").replace("我也觉得", "早点歇着")
+    # 库小时相似度更高，会判 CONFIRM（合并待裁决）而不是 DEFER——两者都不落盘，
+    # 这才是要点：不带 hint 就是存不进去。
+    gated = cg.remember_gated("qq_priv_b", body2, layer="contextual", session="t")
+    assert gated.get("verdict") in ("DEFER", "CONFIRM"), gated.get("verdict")
+    assert not gated.get("written")
+    kept = cg.remember_gated("qq_priv_c", body2, layer="contextual", session="t",
+                             importance_hint=q.PRIVATE_KEEP)
+    assert kept.get("verdict") == "ACCEPT", kept.get("verdict")
