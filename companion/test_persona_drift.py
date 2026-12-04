@@ -749,3 +749,18 @@ def test_merged_draft_exists_and_is_much_shorter():
     assert len(text) < 1500, "合并稿太长: " + str(len(text))
     for must in ("灵枢", "说得对", "亲爱的", "子墨", "花括号"):
         assert must in text, "合并稿缺: " + must
+
+def test_name_in_group_is_not_private(monkeypatch):
+    """子墨是群友都知道的名字，提他不该被判隐私打回。
+
+    实况：回复里带「子墨」被验收判 A 透露隐私，白打回一轮。
+    """
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "群里互相知道的名字" in src
+    assert "不算隐私" in src
+
+
+def test_draft_keeps_narration_contrast_examples():
+    """看过一版把正反例砍光，只剩抽象的「别复述」，解说腔立刻回来。"""
+    text = (q.REPO / "docs" / "人格" / "合并稿.md").read_text(encoding="utf-8")
+    assert "复述（坏）" in text and "在场（好）" in text
