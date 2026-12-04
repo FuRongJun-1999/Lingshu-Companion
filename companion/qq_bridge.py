@@ -996,6 +996,20 @@ def unwrap_json_reply(text: str) -> str:
     return t
 
 
+#: 她「想不起来」时在话里写个花括号，后台替她去灵枢翻；这不是工具调用，是句子里的话。
+#: 约束：1-20 字、不含引号冒号——顺带挡掉 JSON 和大括号代码块。
+LOOKUP = re.compile(r"\{([^{}:：]{1,20})\}")
+
+LOOKUP_RULE = '''## 想不起来的时候怎么办
+
+话说到一半觉得有件事记不清了，就在那句话里写个花括号，把要找的东西写进去，比如
+{围裙上那条鱼}、{上次说好的事}。后台会把你以前的原话递回来，你再接着说。
+
+就这么用：
+「那条鱼我记不太清了 {围裙上那条鱼}」——后台翻到旧话，你照着说下去，不用解释这是干什么的。
+
+别写成「调用」「参数」「返回」这种说法，就当是句话。一次写一个就够。'''
+
 #: 长文落盘目录（仓库外，和其它数据一起）
 WORKS_DIR = DATA_DIR / "works"
 
@@ -1028,6 +1042,7 @@ def build_system(soul: Soul, extra: str = "", limit: int = REPLY_MAX_CHARS) -> s
              USER_RULES, HARD_RULES, QQ_VOICE_RULE, REFUSE_RULE]
     if extra:
         parts.append(extra)
+    parts.append(LOOKUP_RULE)
     if limit > REPLY_MAX_CHARS:
         parts.append("## 输出要求\n他在让你写东西，这次放得开：可以分段、可以有换行，"
                      "写到把事说完为止，别为凑字数水。不加前缀、不解释、不用列表、"
@@ -1578,7 +1593,8 @@ class Companion:
         user = fmt_msgs([{"qq": qq, "nick": nick, "text": text}]) + \
             "\n\n他在跟你私聊。"
         # 私聊只有他，允许提他
-        reply = await self.speak(system, user, allow_owner_refs=True, long=long)
+        reply = await self.speak(system, user, allow_owner_refs=True, long=long,
+                                 conv=conv)
         if reply is None:
             self.stats["blocked"] = self.stats.get("blocked", 0) + 1
             return
@@ -1678,8 +1694,38 @@ class Companion:
             log("验收", "第 " + str(attempt) + " 次解析失败")
         return False, "验收调用失败"
 
+    async def lookup_and_continue(self, system: str, user: str, said: str,
+                                  conv: str, cap: int, long: bool) -> str:
+        """她说「记不清了 {某事}」——后台去灵枢翻，把翻到的旧话递回去，让她说完。
+
+        她看不见检索过程，只看见自己那句话后面多了几行旧话，所以得像人给的：
+        「你话里问到的，我翻到这些」，而不是列结果。翻不到就照原样返回。
+        """
+        from recall_dialog import recall as _recall
+        got = []
+        for key in LOOKUP.findall(said)[:2]:
+            block, _st = _recall(self.mem.cg(), conv, key)
+            if block:
+                got.append(block)
+        if not got:
+            log("回忆", "问了但没翻到")
+            return said
+        hint = (chr(10) + chr(10) + "你刚才话里提到的，翻出来的是这些：" + chr(10)
+                + chr(10).join(got) + chr(10)
+                + "照着这个把话说完，花括号和它里面的字都别留着。")
+        raw = self.llm.chat(system, user + chr(10) + chr(10) + "你刚才说的是：" + said + hint,
+                            max_tokens=1500 if long else 400).strip()
+        if raw.startswith("__ERR__"):
+            return said
+        out = unwrap_json_reply(finalize_reply(raw[:cap * 3]))
+        # 她偶尔会把花括号原样留着，这里兜掉
+        out = LOOKUP.sub("", out or "").replace("  ", " ").strip()
+        log("回忆", "翻了 " + str(len(got)) + " 段")
+        return out or said
+
     async def speak(self, system: str, user: str, rounds: int = 3,
-                    allow_owner_refs: bool = False, long: bool = False):
+                    allow_owner_refs: bool = False, long: bool = False,
+                    conv: str = ""):
         """生成 → 验收 → 不过就打回重生成。三轮都不过就不发。
 
         long=True 是创作档：上限放到 LONG_MAX_CHARS 并允许换行；
@@ -1697,6 +1743,9 @@ class Companion:
             if not cand:
                 return None
             cand = unwrap_json_reply(cand)
+            # 话里写了花括号 → 替她去灵枢翻，翻到再让她把话说完（只翻一轮，防打转）
+            if LOOKUP.search(cand) and conv:
+                cand = await self.lookup_and_continue(system, cur, cand, conv, cap, long)
             ok, reason = await self.review_output(cand, allow_owner_refs, nl_ok=long)
             if ok:
                 return cand
@@ -1758,7 +1807,7 @@ class Companion:
                 + "\n\n直接回他一句。")
         # 只有__OWNER__本人 @ 她时，才允许回复里提到他
         reply = await self.speak(
-            system, user, allow_owner_refs=(str(item.get("qq") or "") == OWNER_QQ))
+            system, user, allow_owner_refs=(str(item.get("qq") or "") == OWNER_QQ), conv=conv)
         if reply is None:
             self.stats["blocked"] = self.stats.get("blocked", 0) + 1
             return
@@ -1858,7 +1907,7 @@ class Companion:
         ok, reason = (await self.review_output(cand)) if cand else (False, "空")
         if not ok:
             log("打回", "批次：" + str(reason)[:90])
-            cand = await self.speak(system, user + "\n\n（上一版被打回：" + str(reason)[:120] + "）", rounds=2)
+            cand = await self.speak(system, user + "\n\n（上一版被打回：" + str(reason)[:120] + "）", rounds=2, conv=conv)
         if not cand:
             self.stats["blocked"] = self.stats.get("blocked", 0) + 1
             return

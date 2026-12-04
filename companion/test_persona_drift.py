@@ -663,3 +663,22 @@ def test_recall_points_at_the_file_instead_of_dumping_text(tmp_path):
     assert "读不读由你判断" in block
     # 不该把正文塞进来
     assert "鲸鱼是后来绣的" not in block
+
+def test_lookup_marker_is_a_brace_in_the_sentence():
+    assert q.LOOKUP.findall("那条鱼记不清了 {围裙上那条鱼}") == ["围裙上那条鱼"]
+    # JSON 不该被当成取词
+    assert q.LOOKUP.findall('{"a":1}') == []
+    assert q.LOOKUP.findall("正常一句，没记号") == []
+
+
+def test_lookup_rule_reads_like_speech_not_a_tool():
+    """人话口径：不许出现调用/参数/返回这种工具腔。"""
+    rule = q.LOOKUP_RULE
+    assert "{围裙上那条鱼}" in rule
+    assert "「调用」「参数」「返回」" in rule
+    assert "想不起来" in rule
+
+
+def test_lookup_rule_rides_along_in_every_system_prompt():
+    soul = q.Soul(q.SOUL_PATH)
+    assert "想不起来的时候怎么办" in q.build_system(soul, "")
