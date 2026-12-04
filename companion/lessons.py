@@ -18,6 +18,8 @@
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
 import time
 from pathlib import Path
@@ -39,6 +41,37 @@ SAME = 0.72
 ROOT = None
 #: 每记一条递增，给回执绑不同的 task_id（consolidate 要求两个独立来源）
 _SEQ = [0]
+#: 回执签名密钥。缺省是仓内常量——只防事后篡改，不防伪造；
+#: 真要防伪造得外置（config 的 receiptKey），那时把 _key 换掉即可。
+_KEY = [b"qq-lessons-v1"]
+
+
+def set_key(value):
+    if value:
+        _KEY[0] = str(value).encode("utf-8")
+
+
+def _canonical(value):
+    from md_cg.memory_rsi import canonical
+    return canonical(value)
+
+
+def _sign(payload) -> str:
+    return hmac.new(_KEY[0], _canonical(payload).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _verify(envelope_json) -> bool:
+    """回执验签：重算 HMAC 比对。信封是 canonical 字符串。"""
+    import json as _j
+    try:
+        # 引擎的 _auth 传进来的是 _json() 的产物——它校验后返回 dict，不是字符串
+        env = _j.loads(envelope_json) if isinstance(envelope_json, str) else dict(envelope_json)
+        want = env.get("sig") or ""
+    except Exception:
+        return False
+    if not want:
+        return False
+    return hmac.compare_digest(_sign(env.get("payload") or {}), want)
 
 
 def set_root(path):
@@ -52,7 +85,7 @@ def _runtime(cg):
     from md_cg.experience_consolidation import VerifiedExperiences
     base = Path(str(cg.root)).resolve().parent
     return (MemoryRSILab(cg, base, enabled=True),
-            VerifiedExperiences(cg, base, receipt_verifier=lambda e: True, enabled=True),
+            VerifiedExperiences(cg, base, receipt_verifier=_verify, enabled=True),
             base)
 
 
@@ -77,7 +110,7 @@ def _record_trace(lab, ve, bad: str, good: str, kind: str, scope: str) -> str:
                "task_id": trace["task_id"], "candidate_sha256": None,
                "context": trace["context"], "scope": scope, "passed": True,
                "checked_claims": {"phrase": bad + "→" + (good or "")}}
-    ve.attach_receipt(tid, {"payload": payload, "sig": "口述"})
+    ve.attach_receipt(tid, {"payload": payload, "sig": _sign(payload)})
     return tid
 
 
@@ -161,6 +194,45 @@ def record_positive(cg, good: str, why: str = "") -> dict:
     return {"ok": True, "node_id": nid}
 
 
+def revoke(cg, bad: str) -> dict:
+    """撤掉一条负记忆：把它标 revoked，并把对应 capsule 走 rollback（追加版本，不删旧记录）。"""
+    bad = (bad or "").strip()
+    if not bad:
+        return {"ok": False, "error": "空的"}
+    hit = None
+    for kind in (KIND_WORD, KIND_JUDGE):
+        n = cg.get(_nid(kind, bad))
+        if n:
+            hit = (kind, _nid(kind, bad), n)
+            break
+    if not hit:
+        return {"ok": False, "error": "没这条"}
+    kind, nid, node = hit
+    body = str(node.get("content") or "") + chr(10) + "# 作废：" + time.strftime("%Y-%m-%d %H:%M") + chr(10)
+    cg.add(nid, body, layer="rejected", tags=["qq", "负记忆", kind, "revoked"],
+           verification_basis="other", rejection_reason="已作废", importance=0.0, override=True)
+    # check 是读盘的，override 只落内存——不 flush 就会撤了仍照拦
+    try:
+        cg.flush()
+    except Exception:
+        pass
+    done = []
+    try:
+        _lab, ve, _base = _runtime(cg)
+        for cid in list(cg.index.get("nodes") or {}):
+            if not cid.startswith("experience_capsule_"):
+                continue
+            cn = cg.get(cid)
+            if cn and bad in str(cn.get("content") or ""):
+                try:
+                    done.append(ve.rollback(cid))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return {"ok": True, "node_id": nid, "rolled_back": done}
+
+
 def check(cg, text: str, scope: str = "") -> tuple:
     """她说的话有没有踩到负记忆。返回 (verdict, [命中])。
 
@@ -191,6 +263,8 @@ def check(cg, text: str, scope: str = "") -> tuple:
         kind = KIND_JUDGE if ("judge" in f.name or "judge" in body[:300]) else KIND_WORD
         fixed = re.search(r"# 该改成：(.+)", body)
         # hard 标记在 frontmatter 的 tags 里，可能在 400 字之后，所以查全文
+        if "# 作废：" in body:
+            continue
         want = (re.search(r"# 场合：(.+)", body) or [None, SCOPE_ANY])[1].strip()
         if not _scope_hit(want, scope):
             continue

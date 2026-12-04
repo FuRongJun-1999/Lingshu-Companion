@@ -57,7 +57,7 @@ def _ext(env_name: str, fallback: str) -> str:
 DSH_HOME = Path(_CFG.get("dshHome") or _ext("DSH_HOME", r"D:/dsh-home"))
 SOUL_PATH = Path(_CFG.get("soul") or (DSH_HOME / "soul" / "lingshu.md"))
 CRED_PATH = Path(_CFG.get("credentials") or (DSH_HOME / ".credentials.yaml"))
-LIB_ROOT = Path(_CFG.get("memoryLib") or _ext("MDCG_LIB", "D:/program/AEIS/data/mdcg-companion"))
+LIB_ROOT = Path(_CFG.get("memoryLib") or _ext("MDCG_LIB", "D:/program/AEIS/data/graph"))
 REPO_ROOT = Path(_CFG.get("memoryRepo") or _ext("MDCG_REPO", "D:/program/dsh-memory-main"))
 ONEBOT_CFG = Path(_CFG.get("onebotConfig") or "")
 DATA_DIR = Path(_CFG.get("dataDir") or (REPO / "data" / "qq"))
@@ -1620,10 +1620,19 @@ class Companion:
           !负 我认 → 说得对     —— 用词错，给了正确写法
           !负 群里在说……       —— 判断错，没固定写法
           !负 [群] 敢情 → 合着 —— 只在群里算数，私聊放行（[私] 反之）
+          !撤 敢情             —— 判据改了就撤掉，capsule 走回滚留痕
         """
         import lessons
         lessons.set_root(self.mem.root if hasattr(self.mem, "root") else LIB_ROOT)
         t = (text or "").strip()
+        if t.startswith("!撤"):
+            import lessons as _l
+            _l.set_root(LIB_ROOT)
+            r = _l.revoke(self.mem.cg(), t[2:].strip())
+            await self.bot.send_private(
+                qq, "撤了，以后不拦。" if r.get("ok") else "没这条：" + str(r.get("error")))
+            log("负记忆", "撤 " + t[2:].strip()[:30])
+            return True
         if not (t.startswith("!负") or t.startswith("!正")):
             return False
         body = t[2:].strip()

@@ -849,3 +849,36 @@ def test_second_offence_builds_a_capsule(tmp_path):
     assert caps, "二犯没组出 capsule"
     assert lessons.check(cg, "搁这儿啥", "group")[0] == "rewrite"
     lessons.set_root(None)
+
+def test_revoke_stops_blocking_and_rolls_the_capsule_back(tmp_path):
+    """判据改了要能撤：撤掉后不再拦，capsule 走回滚留痕而不是删。"""
+    import lessons
+    from md_cg.mdcos import MdCGOS
+    base = tmp_path / "sb"
+    base.mkdir()
+    (base / ".memory-rsi-sandbox.json").write_text(
+        '{"schema": 1, "purpose": "offline-memory-rsi"}', encoding="utf-8")
+    graph = base / "graph"
+    graph.mkdir()
+    lessons.set_root(graph)
+    cg = MdCGOS(str(graph), autoflush=1)
+
+    lessons.record_negative(cg, "搞新花样", "玩新花样")
+    lessons.record_negative(cg, "搞新花样", "玩新花样")
+    assert lessons.check(cg, "搞新花样")[0] == "rewrite"
+
+    res = lessons.revoke(cg, "搞新花样")
+    assert res["ok"] and res["rolled_back"], "capsule 没回滚"
+    assert lessons.check(cg, "搞新花样")[0] == ""
+    lessons.set_root(None)
+
+
+def test_receipt_signature_detects_tampering():
+    """回执要真签，改一个字节就验不过。"""
+    import lessons
+    p = {"x": 1}
+    env = {"payload": p, "sig": lessons._sign(p)}
+    assert lessons._verify(env) is True
+    p["x"] = 2
+    assert lessons._verify(env) is False
+    assert lessons._verify({"payload": p}) is False       # 没签名
