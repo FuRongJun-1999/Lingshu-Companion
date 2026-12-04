@@ -534,9 +534,31 @@ def test_dialog_recall_degrades_to_empty(tmp_path):
     assert block == ""
     assert not stat["err"] or stat["err"]
 
-def test_private_writes_declare_importance_above_the_protection_line():
-    """私聊靠模板撑出的相似度会稳定落进 DEFER 区间，必须显式声明重要度过保护线。"""
-    assert q.PRIVATE_KEEP >= 0.7
+def test_private_is_a_candidate_and_promises_are_important():
+    """消息只是候选（走台账），约定/自我才是真内容（占保护线）。"""
+    assert q.PRIVATE_CANDIDATE < 0.7 <= q.KEEP_IMPORTANT
+
+
+def test_private_ledger_does_not_go_through_the_gate(tmp_path):
+    """私聊六行模板里五行全同，过闸门必被相似度判 DEFER 挂起；台账通道不判。"""
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
+    for i in range(3):
+        cg.add(node_id="qq_priv_%d" % i, layer="contextual",
+               content="# 功能名：私聊对话" + chr(10) + "# 子功能：他说「第%d条」" % i)
+    assert all(cg.get("qq_priv_%d" % i) for i in range(3))
+
+
+def test_promise_with_keep_importance_gets_protected(tmp_path):
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
+    body = ("# 功能名：约定·每天读一遍" + chr(10) + "# 子功能：答应每天读一遍")
+    cg.remember_gated("promise_a", body.replace("读一遍", "念一遍"), layer="contextual", session="t")
+    r = cg.remember_gated("promise_b", body, layer="contextual", session="t",
+                          importance_hint=q.KEEP_IMPORTANT)
+    assert r.get("verdict") == "ACCEPT" and r.get("written"), r.get("verdict")
 
 
 def test_private_memory_lands_instead_of_deferring(tmp_path):
@@ -558,5 +580,5 @@ def test_private_memory_lands_instead_of_deferring(tmp_path):
     assert gated.get("verdict") in ("DEFER", "CONFIRM"), gated.get("verdict")
     assert not gated.get("written")
     kept = cg.remember_gated("qq_priv_c", body2, layer="contextual", session="t",
-                             importance_hint=q.PRIVATE_KEEP)
+                             importance_hint=q.KEEP_IMPORTANT)
     assert kept.get("verdict") == "ACCEPT", kept.get("verdict")

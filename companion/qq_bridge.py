@@ -151,10 +151,13 @@ OUT_BANNED_PHRASES = (
     "这是一个很好的问题", "如果你愿意的话", "还有什么我可以帮你",
 )
 
-#: 私聊对话固定重要度。高于引擎 0.7 的保护线，走「不可遗忘」分支。
-#: 为什么是常量：私聊原话是翻旧账的原料，彼此相似度高是必然的（模板占大半），
-#: 靠启发式算分只会稳定落在 0.5 出头，然后全部 DEFER 丢掉。
-PRIVATE_KEEP = 0.75
+#: 重要度分两级（使用者 2026-12-04：「消息是候选而已」）：
+#:   · 原始对话 = 候选原料，走台账（write_index），不过遗忘闸门；
+#:   · 反思提炼出来的自我/喜好/约定/关系 = 真内容，显式给高重要度过保护线。
+#: 之前把 0.75 一股脑给所有私聊，等于把「重要」用滥了。
+KEEP_IMPORTANT = 0.8
+#: 私聊原文即使进闸门也只算候选（现在默认不进，留着给需要时用）
+PRIVATE_CANDIDATE = 0.5
 
 FRIEND_MIN_COUNT = 20
 FRIEND_MIN_DAYS = 3
@@ -1469,17 +1472,18 @@ class Companion:
             self.stats["blocked"] = self.stats.get("blocked", 0) + 1
             return
         await self.bot.send_private(qq, reply)
-        # importance 必须显式给：私聊对话彼此只差「子功能」一行，模板把相似度顶到
-        # 0.6~0.85 的"半重复"区间 ⇒ 引擎判 DEFER 挂起，而 DEFER 不落盘也没人复核，
-        # 等于每条私聊都被丢掉（实测 0.70~0.74 全 DEFER，_forgetting 里 qq_priv_ 一条不记）。
-        # 0.75 走的是引擎自己的「不可遗忘保护」分支，不是绕闸门：原话历史就是不可丢。
-        res = self.mem.write(
+        # 私聊原文是**候选原料**，不是「重要内容」——重要的那些由每日整理提炼进
+        # 自我槽位/约定/关系，那些才该占保护线。所以这里走台账通道（write_index），
+        # 不过遗忘闸门：不过就不会被 DEFER 挂起丢掉了。
+        # （过闸门时六行模板里五行全同、相似度稳定落 0.6~0.85 半重复区间，
+        #   而 DEFER 不落盘也没人复核——这是它当初一条都存不进去的原因。）
+        res = self.mem.write_index(
             node_id="qq_priv_" + str(int(time.time())) + "_" + qq[-4:],
             content=("# 功能名：私聊对话\n# 生效条件：对象 " + qq + "\n"
                      "# 子功能：他说「" + text[:60] + "」，她答「" + reply[:60] + "」\n"
                      "# 执行：私聊路径\n# 验证方式：已发送\n"
                      "# 不适用条件：非主人不发"),
-            tags=["qq", "private", "diary"], importance=PRIVATE_KEEP)
+            tags=["qq", "private", "diary"])
         if not res.get("ok"):
             log("记忆", "私聊未落库 " + str(res.get("verdict") or res.get("error"))[:80])
         self.history.add(conv, text, reply)
@@ -1834,7 +1838,9 @@ class Companion:
                          "# 执行：夜间整理时写入，一条约定一个节点\n"
                          "# 验证方式：来自 " + str(len(batch)) + " 条原始消息\n"
                          "# 不适用条件：只写记录里真有的，不推测是否兑现"),
-                tags=["qq", "约定", "src:qq:" + q])
+                tags=["qq", "约定", "src:qq:" + q],
+                # 约定是真内容：跨时段有效、按人可查，必须过保护线不被 DEFER 挂起
+                importance=KEEP_IMPORTANT)
             if res.get("ok"):
                 wrote += 1
             else:
