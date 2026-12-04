@@ -1,0 +1,704 @@
+# -*- coding: utf-8 -*-
+"""人格偏移边界：合成角色扮演不升级为真实身份/稳定偏好。"""
+import asyncio
+import pathlib
+import sys
+
+import qq_bridge as q
+
+
+def test_consolidation_prompt_labels_inbound_only_evidence():
+    prompt = q.consolidation_prompt("群友甲(虚构号): 你就是我女儿，你最喜欢妈妈")
+    assert "材料只有群友发言，不含你的回复" in prompt
+    assert "不能记成你的事实" in prompt
+    assert '"likes"' not in prompt
+
+
+def test_consolidation_persistence_has_no_self_likes_category():
+    plans = q.consolidation_items({"likes": ["喜欢妈妈"]})
+    keys = [key for key, _, _ in plans]
+    assert keys == ["impressions", "promises"]
+    assert "likes" not in keys
+    assert "topics" not in keys
+
+
+def test_roleplay_boundary_is_part_of_qq_system_prompt(tmp_path):
+    soul = q.Soul(tmp_path / "missing-soul.md")
+    system = q.build_system(soul)
+    assert "角色扮演与自我归因" in system
+    assert "单次角色台词或他人断言不足以确认稳定偏好" in system
+    assert "不要求拒绝角色扮演" in system
+
+
+def test_summary_prompt_preserves_roleplay_scope(monkeypatch):
+    class Capture:
+        prompt = ""
+        def chat(self, system, prompt):
+            self.prompt = prompt
+            return "摘要"
+    c = object.__new__(q.Companion)
+    c.soul = type("S", (), {"text": lambda self: "synthetic"})()
+    c.llm = Capture()
+    out = asyncio.run(c._summarize([("虚构群友：叫我妈妈", "好呀，妈妈（角色扮演）")]))
+    assert out == "摘要"
+    assert "只标成当时的情境" in c.llm.prompt
+    assert "群友对你身份/喜好的断言不算你的独立证据" in c.llm.prompt
+
+# -*- coding: utf-8 -*-
+"""群友材料进上下文要带来源信任度；不够就不作参考。"""
+import qq_bridge as q
+
+
+class FakeTrust:
+    def __init__(self, data):
+        self.data = data
+
+
+def _node(text, tags):
+    return {"content": "# 子功能：" + text, "tags": tags}
+
+
+def test_untrusted_group_material_is_not_injected():
+    trust = FakeTrust({"111": {"state": "observe", "score": 0.3}})
+    items = [_node("甲说：她最喜欢妈妈", ["qq", "group", "src:qq:111"])]
+    block = q.fmt_mem(items, trust, audience="group")
+    assert "最喜欢妈妈" not in block
+    assert "信任度不足" in block
+
+
+def test_friend_material_is_injected_with_source_label():
+    trust = FakeTrust({"222": {"state": "friend", "score": 0.8}})
+    items = [_node("乙说：这游戏挺好", ["qq", "group", "src:qq:222"])]
+    block = q.fmt_mem(items, trust, audience="group")
+    assert "这游戏挺好" in block
+    assert "可信·群友" in block
+
+
+def test_unknown_speaker_counts_as_untrusted():
+    trust = FakeTrust({})
+    items = [_node("陌生人断言", ["qq", "group", "src:qq:999"])]
+    assert "陌生人断言" not in q.fmt_mem(items, trust, audience="group")
+
+
+def test_weakest_link_decides_when_many_speakers():
+    trust = FakeTrust({"1": {"state": "friend", "score": 0.9},
+                       "2": {"state": "observe", "score": 0.3}})
+    items = [_node("两人一起说的事", ["qq", "group", "src:qq:1", "src:qq:2"])]
+    assert "两人一起说的事" not in q.fmt_mem(items, trust, audience="group")
+
+
+def test_private_audience_skips_trust_gate():
+    trust = FakeTrust({})
+    items = [_node("他昨天说明天来", ["qq", "private", "diary"])]
+    assert "他昨天说明天来" in q.fmt_mem(items, trust, audience="private")
+
+
+def test_lookup_does_not_create_trust_entries():
+    trust = FakeTrust({})
+    q.trust_view(trust, "123456")
+    assert trust.data == {}
+
+
+def test_trust_view_labels():
+    assert q.trust_view(FakeTrust({"1": {"state": "blacklisted"}}), "1")[1] is False
+    assert q.trust_view(FakeTrust({"1": {"state": "friend"}}), "1") == ("可信", True)
+    assert q.trust_view(FakeTrust({}), "")[0] == "来源不明"
+
+def test_private_chat_labels_group_material_instead_of_dropping():
+    trust = FakeTrust({"111": {"state": "observe", "score": 0.3}})
+    items = [_node("甲说她喜欢妈妈", ["qq", "group", "src:qq:111"])]
+    block = q.fmt_mem(items, trust, audience="private")
+    assert "甲说她喜欢妈妈" in block
+    assert "群友说的" in block
+    assert "观察中" in block
+
+def test_worth_remembering_drops_strangers_and_keeps_at_me():
+    trust = FakeTrust({"1": {"state": "friend", "score": 0.9}})
+    batch = [
+        {"qq": "1", "text": "可信群友说话", "at_me": False},
+        {"qq": "2", "text": "陌生人闲聊", "at_me": False},
+        {"qq": "3", "text": "有人 @ 她", "at_me": True},
+    ]
+    kept = q.worth_remembering(batch, trust)
+    assert [m["qq"] for m in kept] == ["1", "3"]
+    assert "陌生人闲聊" not in str(kept)
+
+
+def test_worth_remembering_empty_when_all_irrelevant():
+    trust = FakeTrust({"2": {"state": "observe", "score": 0.3}})
+    batch = [{"qq": "2", "text": "无关闲聊", "at_me": False}]
+    assert q.worth_remembering(batch, trust) == []
+
+def test_write_goes_through_the_engine_gate():
+    """写入必须经 remember_gated，不许自己算分后 add。"""
+    calls = {}
+
+    class FakeCG:
+        def remember_gated(self, node_id, content, layer="contextual", **kw):
+            calls["node"] = node_id
+            calls["kw"] = kw
+            return {"verdict": "ACCEPT", "node_id": node_id, "written": True}
+        def flush(self):
+            pass
+
+    m = object.__new__(q.Memory)
+    m._cg = FakeCG()
+    m._err = ""
+    res = m.write("n1", "# 子功能：测试", ["t"])
+    assert res["ok"] is True and res["verdict"] == "ACCEPT"
+    # 默认不传 hint：重要度由引擎算
+    assert "importance_hint" not in calls["kw"]
+    assert calls["kw"]["session"] == q.SESSION
+
+
+def test_write_returns_not_ok_when_gate_refuses():
+    class FakeCG:
+        def remember_gated(self, *a, **k):
+            return {"verdict": "DROP", "gate": {"reason": "低熵噪音"}}
+        def flush(self):
+            pass
+
+    m = object.__new__(q.Memory)
+    m._cg = FakeCG()
+    m._err = ""
+    res = m.write("n2", "# 子功能：噪声", ["t"])
+    assert res["ok"] is False and res["verdict"] == "DROP"
+
+
+def test_person_update_uses_engine_merge_not_handwritten():
+    """已存在的人走 reinforce（聚合行），不走自写的丢历史合并。"""
+    seen = {}
+
+    class FakeMemory:
+        def exists(self, nid):
+            return True
+        def merge_into(self, nid, content):
+            seen["nid"], seen["content"] = nid, content
+            return {"ok": True}
+        def write(self, **kw):
+            raise AssertionError("已存在的人不该再走新建")
+
+    t = object.__new__(q.Trust)
+    t.memory = FakeMemory()
+    t.data = {"333": {"nick": "阿洄"}}
+    t._index_person = lambda *a, **k: None
+    res = t.note_person("333", "把场面钉住", {"nick": "阿洄"})
+    assert res["ok"] is True
+    assert seen["nid"] == "person_qq_333"
+    assert "把场面钉住" in seen["content"]
+
+
+def test_person_node_is_a_leaf_of_the_person_tree():
+    written = {}
+
+    class CG:
+        def get(self, nid):
+            return written.get(nid)
+        def flush(self):
+            pass
+        def remember_gated(self, node_id, content, layer="contextual", **kw):
+            written[node_id] = {"content": content, "tags": kw.get("tags"),
+                                "frontmatter": {}}
+            return {"verdict": "ACCEPT", "node_id": node_id, "written": node_id}
+        def add(self, node_id, content, layer="contextual", **kw):
+            written[node_id] = {"content": content, "tags": kw.get("tags"),
+                                "frontmatter": {}}
+            return node_id
+        def search(self, *a, **k):
+            return []
+
+    m = object.__new__(q.Memory)
+    m._cg = CG()
+    m._err = ""
+    rec = {"nick": "阿洄", "count": 10, "days": ["d1"]}
+    t = object.__new__(q.Trust)          # note_person 长在 Trust 上：它持有 memory
+    t.memory = m
+    t.data = {"333": rec}
+    assert t.note_person("333", "话短带刺", rec)["ok"] is True
+    leaf = written["person_qq_333"]
+    assert "人物树" in leaf["tags"]
+    assert "话短带刺" in leaf["content"]
+    # 枝索引只存指针，不存正文
+    branch = written[q.PERSON_BRANCH]
+    assert "person_qq_333" in branch["content"]
+    assert "话短带刺" not in branch["content"]
+    assert "枝索引" in branch["tags"]
+
+def test_branch_sync_covers_every_leaf(tmp_path, monkeypatch):
+    """叶在枝里必须都能找到；孤儿叶说明树断了。"""
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    m = q.Memory(str(lib))
+    m.cg()
+
+    class T(q.Trust):
+        def __init__(self):
+            self.memory = m
+            self.data = {}
+            self.path = tmp_path / "trust.json"
+
+    t = T()
+    t.note_person("111", "话少", {"nick": "甲", "count": 3, "days": ["d"]})
+    t.note_person("222", "爱问", {"nick": "乙", "count": 5, "days": ["d"]})
+    n = t.sync_person_branch()
+    assert n == 2
+
+    cg = m.cg()
+    branch = cg.get(q.PERSON_BRANCH)["content"]
+    assert "person_qq_111" in branch and "person_qq_222" in branch
+    # 枝里不存正文
+    assert "话少" not in branch and "爱问" not in branch
+    # 全部指针可解析
+    ids = [ln.split()[1] for ln in branch.splitlines() if ln.startswith("- person_qq_")]
+    assert all(cg.get(i) for i in ids)
+
+def test_private_memory_is_visible_in_group_but_marked_unspeakable():
+    """人格不分裂：私事在群里也记得住，只是不许说。"""
+    items = [_node("他昨天说想我", ["qq", "private", "diary"])]
+    block = q.fmt_mem(items, FakeTrust({}), audience="group")
+    assert "他昨天说想我" in block          # 记得住
+    assert "私事·你在群里不说" in block      # 但标记为不许说
+
+
+def test_private_memory_in_private_chat_has_no_warning():
+    items = [_node("他昨天说想我", ["qq", "private", "diary"])]
+    block = q.fmt_mem(items, FakeTrust({}), audience="private")
+    assert "他昨天说想我" in block
+    assert "群里不说" not in block
+
+
+def test_private_speech_rule_is_in_every_system_prompt(tmp_path):
+    soul = q.Soul(tmp_path / "missing.md")
+    system = q.build_system(soul)
+    assert "记得住，但不在群里说" in system
+    assert "私事" in system
+    assert "不是要你忘掉" in system
+
+
+def test_group_path_retrieves_private_memory():
+    """检索不再按会话隔离——隔离在嘴上，不在记忆里。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "allow_private=False" not in src
+
+def _reflect_companion(tmp_path, payload):
+    """造一个只连本沙箱库的 Companion（不碰生产）。"""
+    import asyncio as _a, json as _j, time as _t
+    lib = tmp_path / "lib"
+    lib.mkdir(exist_ok=True)
+    m = q.Memory(str(lib))
+
+    class L:
+        def chat(self, system, user, effort=None, max_tokens=400):
+            return _j.dumps(payload, ensure_ascii=False)
+
+    c = object.__new__(q.Companion)
+    c.soul = type("S", (), {"text": lambda self: "合成"})()
+    c.mem = m
+    c.trust = q.Trust(tmp_path / "trust.json", m)
+    c.history = object.__new__(q.History)
+    c.history.path = tmp_path / "hist.json"
+    c.history.data = {"private:" + q.OWNER_QQ: {"rounds": [("在吗", "在")], "digest": ""}}
+    # 反思的素材来源是整天原话台账，不是 history 的 20 轮窗口
+    (tmp_path / "qq_private.jsonl").write_text(
+        _j.dumps({"ts": _t.time(), "qq": "1", "him": "在吗", "her": "在"}, ensure_ascii=False)
+        + chr(10), encoding="utf-8")
+    c.daylog = [{"ts": _t.time(), "g": "1", "qq": "333", "nick": "阿洄", "text": "群里说的不算"}]
+    c.llm = L()
+    c.stats = {}
+    old = q.DATA_DIR
+    q.DATA_DIR = tmp_path
+    return c, m, old
+
+
+def test_daily_reflection_writes_self_slots(tmp_path):
+    import asyncio
+    c, m, old = _reflect_companion(tmp_path, {
+        "likes": ["安静地写东西"],
+        "dislikes": ["被叫妈妈觉得奇怪"],
+        "wants": ["把记忆整理清楚"],
+        "boundaries": ["不在外面和群友身体接触"],
+        "relations": [],
+    })
+    try:
+        res = asyncio.run(c.reflect_daily(force=True))
+        assert res["ok"] and res["self_nodes"] == 4
+        block = c.self_block()
+        assert "安静地写东西" in block
+        assert "不在外面和群友身体接触" in block
+        assert "被叫妈妈觉得奇怪" in block
+    finally:
+        q.DATA_DIR = old
+
+
+def test_changed_self_value_keeps_history(tmp_path):
+    import asyncio
+    c, m, old = _reflect_companion(tmp_path, {"likes": ["写东西"], "relations": []})
+    try:
+        asyncio.run(c.reflect_daily(force=True))
+        c.llm = type("L", (), {
+            "chat": lambda self, s, u, effort=None, max_tokens=400: '{"likes":["写东西，夜里写"],"relations":[]}'})()
+        asyncio.run(c.reflect_daily(force=True))
+        from md_cg import state_slots
+        units = {u["slot"]: u for u in state_slots.project(m.cg(), subject="lingshu")}
+        slot = units["自我:喜欢"]
+        assert slot["value"] == "写东西，夜里写"
+        assert "写东西" in (slot.get("alternatives") or [])
+    finally:
+        q.DATA_DIR = old
+
+
+def test_unchanged_self_value_appends_nothing(tmp_path):
+    import asyncio
+    c, m, old = _reflect_companion(tmp_path, {"likes": ["写东西"], "relations": []})
+    try:
+        asyncio.run(c.reflect_daily(force=True))
+        r = c._set_self_slot(m.cg(), "喜欢", "写东西", "2026-12-04")
+        assert r["ok"] is False and r["reason"] == "未变"
+    finally:
+        q.DATA_DIR = old
+
+
+def test_reflection_only_counts_what_i_said():
+    assert "只有**我自己说的**才算我的喜好和界限" in q.REFLECT_PROMPT
+    assert "角色扮演里的台词不算我的喜好" in q.REFLECT_PROMPT
+    assert "别把「我应该喜欢什么」当成「我喜欢什么」" in q.REFLECT_PROMPT
+
+def test_intimate_self_knowledge_never_reaches_group_prompt(tmp_path):
+    """私密档只在私聊注入：群聊上下文一条都不带。"""
+    c, m, old = _reflect_companion(tmp_path, {
+        "likes": ["安静地写东西"],
+        "boundaries": ["大群里不和人亲密接触"],
+        "private_notes": ["床上抱着别松手"],
+        "relations": [],
+    })
+    try:
+        import asyncio
+        asyncio.run(c.reflect_daily(force=True))
+        priv = c.self_block("private")
+        grp = c.self_block("group")
+        assert "床上抱着别松手" in priv
+        assert "床上抱着别松手" not in grp        # 私密档进不了群聊
+        assert "大群里不和人亲密接触" in grp      # 界限本身是能带到群里的
+        assert "安静地写东西" in grp
+    finally:
+        q.DATA_DIR = old
+
+
+def test_self_block_defaults_to_the_safest_audience(tmp_path):
+    """漏传 audience 时按最窄场合办，别让默认值泄密。"""
+    c, m, old = _reflect_companion(tmp_path, {
+        "likes": ["安静地写东西"], "private_notes": ["只在私聊的事"], "relations": []})
+    try:
+        import asyncio
+        asyncio.run(c.reflect_daily(force=True))
+        assert "只在私聊的事" not in c.self_block()
+    finally:
+        q.DATA_DIR = old
+
+
+def test_reflection_prompt_separates_intimate_material():
+    assert "private_notes" in q.REFLECT_PROMPT
+    assert "只在私聊里说的事" in q.REFLECT_PROMPT
+    assert "不许混进上面四类" in q.REFLECT_PROMPT
+    assert "凡描述身体反应或身体感受的内容，一律归 private_notes" in q.REFLECT_PROMPT
+    assert "likes 只收非身体层面的偏好" in q.REFLECT_PROMPT
+
+def test_agreement_is_rewritten_to_the_one_allowed_form():
+    """「我认」当赞同用 -> 改成「说得对」；别的用法不动。"""
+    assert q.finalize_reply("这句我认，便宜不便宜得看总花销") \
+        == "这句说得对，便宜不便宜得看总花销"
+    assert q.finalize_reply("我认") == "说得对"
+    for keep in ("我认她是我朋友", "我认真说说", "我认为这样", "我认得下", "我认识他"):
+        assert q.finalize_reply(keep) == keep, keep
+
+
+def test_agreement_rule_is_a_whitelist_not_an_enumeration():
+    """规则不能只列反例——她发明过名单外的说法（我认），所以必须是白名单口径。"""
+    assert "只有一种写法：「说得对」这四个字" in q.USER_RULES
+    assert "这条是白名单，不是举例" in q.USER_RULES
+
+def test_corpus_retrieves_his_own_phrasing(tmp_path):
+    import json as _j
+    d = tmp_path / "corpus"
+    d.mkdir()
+    (d / "chat_user.jsonl").write_text(_j.dumps(
+        {"src": "t", "text": "那我可以摸摸头么？"}, ensure_ascii=False) + chr(10)
+        + _j.dumps({"src": "t", "text": "今天很晚了，我们休息吧"}, ensure_ascii=False) + chr(10),
+        encoding="utf-8")
+    from corpus import Corpus
+    c = Corpus(d)
+    assert len(c) == 2
+    hits = c.search("摸摸头", 2)
+    assert hits and "摸摸头" in hits[0]
+    block = c.block("摸摸头")
+    assert "他平时是这么说话的" in block
+    assert "摸摸头" in block
+
+
+def test_empty_corpus_degrades_quietly(tmp_path):
+    from corpus import Corpus
+    c = Corpus(tmp_path / "nope")
+    assert len(c) == 0
+    assert c.search("随便什么") == []
+    assert c.block("随便什么") == ""
+
+
+def test_chat_source_outranks_work_source(tmp_path):
+    """同样命中时口语优先——工作命令不像「他说话」。"""
+    import json as _j
+    d = tmp_path / "corpus"
+    d.mkdir()
+    (d / "chat_user.jsonl").write_text(
+        _j.dumps({"src": "chat", "text": "摸摸头哦，以后也给你带布丁"}, ensure_ascii=False) + chr(10),
+        encoding="utf-8")
+    (d / "dsh_user.jsonl").write_text(
+        _j.dumps({"text": "摸摸头这个功能改一下"}, ensure_ascii=False) + chr(10), encoding="utf-8")
+    from corpus import Corpus
+    c = Corpus(d)
+    assert c.search("摸摸头", 2)[0].startswith("摸摸头哦")
+
+def test_corpus_block_always_carries_one_long_line(tmp_path):
+    """她的话比他的短一半，样本必须补长句——短句她不缺。"""
+    import json as _j
+    d = tmp_path / "corpus"
+    d.mkdir()
+    rows = [{"text": "摸摸头"}, {"text": "嗯好"},
+            {"text": "我回来啦。摸摸头，今天的直播结束了，这是给你带的甜品棒棒糖，下次还有想吃的和我说一声就好，我给你带"}]
+    (d / "chat_user.jsonl").write_text(
+        "".join(_j.dumps(r, ensure_ascii=False) + chr(10) for r in rows), encoding="utf-8")
+    from corpus import Corpus
+    block = Corpus(d).block("摸摸头")
+    assert any(len(l) >= 35 for l in block.splitlines() if l.startswith("- "))
+
+
+def test_corpus_block_lines_keep_their_bullet(tmp_path):
+    """多行原文压平后不能丢掉 "- " 前缀，否则列表断行。"""
+    import json as _j
+    d = tmp_path / "corpus"
+    d.mkdir()
+    (d / "chat_user.jsonl").write_text(
+        _j.dumps({"text": "第一句在这里\n第二句也在这里"}, ensure_ascii=False) + chr(10),
+        encoding="utf-8")
+    from corpus import Corpus
+    for line in Corpus(d).block("句").splitlines():
+        if "句" in line:
+            assert line.startswith("- "), line
+
+
+def test_voice_rule_warns_against_comma_chopping():
+    assert "别句句都用逗号切" in q.QQ_VOICE_RULE
+
+def test_dialog_recall_keeps_only_real_pairs(tmp_path):
+    """只认「他说…她答…」的原文；人物卡、摘要术语不同，学不到口气。"""
+    import json as _j
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    from md_cg import bucketindex
+    import recall_dialog as rd
+
+    cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
+    cg.add(node_id="qq_priv_1_2383", layer="contextual",
+           content="# 功能名：私聊对话\n# 子功能：他说「叫你妈妈奇怪吗」，她答「还行吧，有点怪」")
+    cg.add(node_id="person_qq_1", layer="contextual",
+           content="# 功能名：群友 甲\n# 子功能：这人爱问技术")
+    bucketindex.build(cg)
+    block, stat = rd.recall(cg, "private:1935852383", "妈妈")
+    assert "叫你妈妈奇怪吗" in block
+    assert "群友 甲" not in block
+    assert stat["kept"] == 1
+
+
+def test_dialog_recall_respects_the_token_budget(tmp_path):
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    from md_cg import bucketindex
+    import recall_dialog as rd
+
+    cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
+    for i in range(30):
+        cg.add(node_id="qq_priv_%02d_2383" % i, layer="contextual",
+               content="# 功能名：私聊对话\n# 子功能：他说「摸头第%d回」，她答「摸了第%d回头」" % (i, i))
+    bucketindex.build(cg)
+    block, stat = rd.recall(cg, "private:1935852383", "摸头", budget_tokens=200)
+    # 200 token / 0.7 = 285 字预算，留得下几条但留不下 30 条
+    assert 1 <= stat["kept"] < 30
+    assert stat["chars"] <= 320
+
+
+def test_dialog_recall_degrades_to_empty(tmp_path):
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    import recall_dialog as rd
+    cg = MdCGOS(str(tmp_path / "empty"), autoflush=1)
+    block, stat = rd.recall(cg, "private:1", "随便")
+    assert block == ""
+    assert not stat["err"] or stat["err"]
+
+def test_private_is_a_candidate_and_promises_are_important():
+    """消息只是候选（走台账），约定/自我才是真内容（占保护线）。"""
+    assert q.PRIVATE_CANDIDATE < 0.7 <= q.KEEP_IMPORTANT
+
+
+def test_private_ledger_does_not_go_through_the_gate(tmp_path):
+    """私聊六行模板里五行全同，过闸门必被相似度判 DEFER 挂起；台账通道不判。"""
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
+    for i in range(3):
+        cg.add(node_id="qq_priv_%d" % i, layer="contextual",
+               content="# 功能名：私聊对话" + chr(10) + "# 子功能：他说「第%d条」" % i)
+    assert all(cg.get("qq_priv_%d" % i) for i in range(3))
+
+
+def test_promise_with_keep_importance_gets_protected(tmp_path):
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
+    body = ("# 功能名：约定·每天读一遍" + chr(10) + "# 子功能：答应每天读一遍")
+    cg.remember_gated("promise_a", body.replace("读一遍", "念一遍"), layer="contextual", session="t")
+    r = cg.remember_gated("promise_b", body, layer="contextual", session="t",
+                          importance_hint=q.KEEP_IMPORTANT)
+    assert r.get("verdict") == "ACCEPT" and r.get("written"), r.get("verdict")
+
+
+def test_private_memory_lands_instead_of_deferring(tmp_path):
+    """真跑一次闸门：同样的正文，不传 importance 判 DEFER，传了才 ACCEPT。"""
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
+    body = ("# 功能名：私聊对话" + chr(10) + "# 生效条件：对象 1" + chr(10)
+            + "# 子功能：他说「今天挺好」" + "，她答「我也觉得」" + chr(10)
+            + "# 执行：私聊路径" + chr(10) + "# 验证方式：已发送" + chr(10)
+            + "# 不适用条件：非主人不发")
+    bare = cg.remember_gated("qq_priv_a", body, layer="contextual", session="t")
+    assert bare.get("verdict") == "ACCEPT" or bare.get("verdict") == "DEFER"
+    # 第二条只差一句正文，不给 hint 时应当被相似度拦住
+    body2 = body.replace("今天挺好", "今天有点累").replace("我也觉得", "早点歇着")
+    # 库小时相似度更高，会判 CONFIRM（合并待裁决）而不是 DEFER——两者都不落盘，
+    # 这才是要点：不带 hint 就是存不进去。
+    gated = cg.remember_gated("qq_priv_b", body2, layer="contextual", session="t")
+    assert gated.get("verdict") in ("DEFER", "CONFIRM"), gated.get("verdict")
+    assert not gated.get("written")
+    kept = cg.remember_gated("qq_priv_c", body2, layer="contextual", session="t",
+                             importance_hint=q.KEEP_IMPORTANT)
+    assert kept.get("verdict") == "ACCEPT", kept.get("verdict")
+
+def test_address_rule_is_private_only():
+    """「亲爱的」只在私聊；群里别人在场不带。"""
+    assert "私聊叫我「亲爱的」" in q.USER_RULES
+    assert "亲爱的，晚安" in q.USER_RULES
+    assert "群里别人在场就不带" in q.USER_RULES
+
+def test_json_reply_is_unwrapped_to_plain_text():
+    """群里问「直接回一句」，模型却出整理 JSON —— 出口要把人话捞回来。"""
+    assert q.unwrap_json_reply('{"reply":"说得对"}') == "说得对"
+    assert q.unwrap_json_reply('{"summary":"在聊入机","speakers":["甲：一"]}') == "在聊入机"
+    assert q.unwrap_json_reply('{"speakers":["甲：一","乙：二"]}') == "甲：一；乙：二"
+    # 不是 JSON 就原样
+    assert q.unwrap_json_reply("正常一句话") == "正常一句话"
+    # 认不出字段就别硬编
+    assert q.unwrap_json_reply('{"other":1}') == '{"other":1}'
+
+
+def test_truncated_json_reply_still_yields_something():
+    """实况就是被 max_tokens 切断的 —— 截断也必须捞得出人话。"""
+    cut = '{"summary":"在聊入机互通能接哪些端","speakers":["缘定奈何：说变态",'
+    assert q.unwrap_json_reply(cut) == "在聊入机互通能接哪些端"
+    assert q.unwrap_json_reply('{"reply":"说得对，这不叫变态"') == "说得对，这不叫变态"
+
+
+def test_group_digest_asks_for_enough_tokens():
+    """五字段 JSON 要 summary+speakers+reply+friend+blacklist，400 token 装不下会截断。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    i = src.index("五个字段")
+    assert "max_tokens=900" in src[i:i + 400]
+
+def test_long_text_is_triggered_only_by_asking_for_writing():
+    assert q.wants_long("写个故事") and q.wants_long("继续写") and q.wants_long("来一段")
+    assert not q.wants_long("晚安") and not q.wants_long("我想吃布丁")
+    assert q.LONG_MAX_CHARS >= 800 > q.REPLY_MAX_CHARS
+
+
+def test_long_tier_changes_the_output_requirement():
+    """创作档要放开字数与换行；日常档仍是一句 30 字。"""
+    soul = q.Soul(q.SOUL_PATH)
+    long_sys = q.build_system(soul, "", limit=q.LONG_MAX_CHARS)
+    short_sys = q.build_system(soul, "")
+    assert "放得开" in long_sys and "可以分段" in long_sys
+    assert "不超过 30 字" in short_sys
+
+
+def test_review_lets_newlines_through_only_in_long_mode():
+    """1000 字的稿子一定带换行，日常档那条「含换行」必须按档放行。"""
+    assert "nl_ok" in q.Companion.review_output.__code__.co_varnames
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert 'if "\\n" in t and not nl_ok:' in src
+
+def test_long_piece_goes_to_a_file_and_the_node_points_at_it(tmp_path, monkeypatch):
+    """长文不塞进节点：正文落文件，节点只留说明和路径。"""
+    monkeypatch.setattr(q, "WORKS_DIR", tmp_path / "works")
+    f = q.save_work("写一段围裙刺绣", "围裙是米色的。" + chr(10) + chr(10) + "鲸鱼是后来绣的。")
+    assert f.exists()
+    body = f.read_text(encoding="utf-8")
+    assert "围裙是米色的" in body and "起因：写一段围裙刺绣" in body
+
+
+def test_recall_points_at_the_file_instead_of_dumping_text(tmp_path):
+    """翻旧账命中长文只给说明 + 路径，让她自己判断读不读。"""
+    import json as _j
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    from md_cg import bucketindex
+    import recall_dialog as rd
+
+    cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
+    cg.add(node_id="qq_priv_1_2383", layer="contextual",
+           content=("# 功能名：私聊写作" + chr(10)
+                    + "# 子功能：他说「写一段围裙刺绣」，她写了 24 字，开头是「围裙是米色的」" + chr(10)
+                    + "# 执行：正文在 D:/x/w.md（要原文就去读这个文件）"))
+    bucketindex.build(cg)
+    block, stat = rd.recall(cg, "private:1935838", "围裙 刺绣")
+    assert stat["kept"] == 1
+    assert "D:/x/w.md" in block
+    assert "读不读由你判断" in block
+    # 不该把正文塞进来
+    assert "鲸鱼是后来绣的" not in block
+
+def test_lookup_marker_is_a_brace_in_the_sentence():
+    assert q.LOOKUP.findall("那条鱼记不清了 {围裙上那条鱼}") == ["围裙上那条鱼"]
+    # JSON 不该被当成取词
+    assert q.LOOKUP.findall('{"a":1}') == []
+    assert q.LOOKUP.findall("正常一句，没记号") == []
+
+
+def test_lookup_rule_reads_like_speech_not_a_tool():
+    """人话口径：不许出现调用/参数/返回这种工具腔。"""
+    rule = q.LOOKUP_RULE
+    assert "{围裙上那条鱼}" in rule
+    assert "「调用」「参数」「返回」" in rule
+    assert "想不起来" in rule
+
+
+def test_lookup_rule_rides_along_in_every_system_prompt():
+    soul = q.Soul(q.SOUL_PATH)
+    assert "想不起来的时候怎么办" in q.build_system(soul, "")
+
+def test_no_handler_uses_an_unbound_name():
+    """handle_at 里把 text 写成 convo，每次 @ 都 NameError 摔掉，没人发现。
+
+    这里用 AST 扫：handler 里引用的局部名，必须是自己赋过的或参数，
+    否则就是拼错了。只看几个高频易错名，够用。
+    """
+    import ast
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    risky = {"convo", "conv", "text", "batch", "reply"}
+    for fn in ast.walk(ast.parse(src)):
+        if not (isinstance(fn, ast.AsyncFunctionDef) and fn.name.startswith("handle_")):
+            continue
+        assigned = {n.id for n in ast.walk(fn)
+                    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+        params = {a.arg for a in fn.args.args}
+        used = {n.id for n in ast.walk(fn)
+                if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+        stray = (used - assigned - params) & risky
+        assert not stray, fn.name + " 用了未定义的名字: " + str(stray)

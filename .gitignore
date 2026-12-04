@@ -1,5 +1,6 @@
 # 个人配置与密钥
 config.local.json
+ops/ops.local.json
 config/secrets.json
 config/qq.local.json
 config/whale.local.json
