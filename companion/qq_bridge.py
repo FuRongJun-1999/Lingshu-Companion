@@ -996,6 +996,23 @@ def unwrap_json_reply(text: str) -> str:
     return t
 
 
+#: 长文落盘目录（仓库外，和其它数据一起）
+WORKS_DIR = DATA_DIR / "works"
+
+
+def save_work(text: str, reply: str) -> pathlib.Path:
+    """长文正文落文件，返回路径。
+
+    为什么落文件而不塞进记忆节点：一千字塞进「他说/她答」的六要素模板里，
+    既是流水账又把检索面撑爆。节点只放一句说明和路径，要读的时候再去读。
+    """
+    WORKS_DIR.mkdir(parents=True, exist_ok=True)
+    f = WORKS_DIR / (time.strftime("%Y%m%d-%H%M%S") + ".md")
+    head = "<!-- 起因：" + (text or "")[:80].replace("--", "—") + " -->"
+    f.write_text(head + chr(10) + chr(10) + (reply or ""), encoding="utf-8")
+    return f
+
+
 def wants_long(text: str) -> bool:
     """这句是不是在要文字（要长文），命中任一触发词即算。
 
@@ -1571,13 +1588,25 @@ class Companion:
         # 不过遗忘闸门：不过就不会被 DEFER 挂起丢掉了。
         # （过闸门时六行模板里五行全同、相似度稳定落 0.6~0.85 半重复区间，
         #   而 DEFER 不落盘也没人复核——这是它当初一条都存不进去的原因。）
-        res = self.mem.write_index(
-            node_id="qq_priv_" + str(int(time.time())) + "_" + qq[-4:],
-            content=("# 功能名：私聊对话\n# 生效条件：对象 " + qq + "\n"
-                     "# 子功能：他说「" + text[:60] + "」，她答「" + reply[:60] + "」\n"
-                     "# 执行：私聊路径\n# 验证方式：已发送\n"
-                     "# 不适用条件：非主人不发"),
-            tags=["qq", "private", "diary"])
+        if long:
+            # 长文：正文进文件，节点只留说明 + 路径，读不读由她到时判断
+            work = save_work(text, reply)
+            res = self.mem.write_index(
+                node_id="qq_priv_" + str(int(time.time())) + "_" + qq[-4:],
+                content=("# 功能名：私聊写作\n# 生效条件：对象 " + qq + "\n"
+                         "# 子功能：他说「" + text[:60] + "」，她写了 " + str(len(reply))
+                         + " 字，开头是「" + reply[:40] + "」\n"
+                         "# 执行：正文在 " + str(work) + "（要原文就去读这个文件）\n"
+                         "# 验证方式：已发送\n# 不适用条件：非主人不发"),
+                tags=["qq", "private", "写的东西"])
+        else:
+            res = self.mem.write_index(
+                node_id="qq_priv_" + str(int(time.time())) + "_" + qq[-4:],
+                content=("# 功能名：私聊对话\n# 生效条件：对象 " + qq + "\n"
+                         "# 子功能：他说「" + text[:60] + "」，她答「" + reply[:60] + "」\n"
+                         "# 执行：私聊路径\n# 验证方式：已发送\n"
+                         "# 不适用条件：非主人不发"),
+                tags=["qq", "private", "diary"])
         if not res.get("ok"):
             log("记忆", "私聊未落库 " + str(res.get("verdict") or res.get("error"))[:80])
         self.history.add(conv, text, reply)

@@ -633,3 +633,33 @@ def test_review_lets_newlines_through_only_in_long_mode():
     assert "nl_ok" in q.Companion.review_output.__code__.co_varnames
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     assert 'if "\\n" in t and not nl_ok:' in src
+
+def test_long_piece_goes_to_a_file_and_the_node_points_at_it(tmp_path, monkeypatch):
+    """长文不塞进节点：正文落文件，节点只留说明和路径。"""
+    monkeypatch.setattr(q, "WORKS_DIR", tmp_path / "works")
+    f = q.save_work("写一段围裙刺绣", "围裙是米色的。" + chr(10) + chr(10) + "鲸鱼是后来绣的。")
+    assert f.exists()
+    body = f.read_text(encoding="utf-8")
+    assert "围裙是米色的" in body and "起因：写一段围裙刺绣" in body
+
+
+def test_recall_points_at_the_file_instead_of_dumping_text(tmp_path):
+    """翻旧账命中长文只给说明 + 路径，让她自己判断读不读。"""
+    import json as _j
+    sys.path.insert(0, "D:/program/dsh-memory-main")
+    from md_cg.mdcos import MdCGOS
+    from md_cg import bucketindex
+    import recall_dialog as rd
+
+    cg = MdCGOS(str(tmp_path / "lib"), autoflush=1)
+    cg.add(node_id="qq_priv_1_2383", layer="contextual",
+           content=("# 功能名：私聊写作" + chr(10)
+                    + "# 子功能：他说「写一段围裙刺绣」，她写了 24 字，开头是「围裙是米色的」" + chr(10)
+                    + "# 执行：正文在 D:/x/w.md（要原文就去读这个文件）"))
+    bucketindex.build(cg)
+    block, stat = rd.recall(cg, "private:1935838", "围裙 刺绣")
+    assert stat["kept"] == 1
+    assert "D:/x/w.md" in block
+    assert "读不读由你判断" in block
+    # 不该把正文塞进来
+    assert "鲸鱼是后来绣的" not in block

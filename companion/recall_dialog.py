@@ -27,6 +27,11 @@ CHARS_PER_TOKEN = 0.7
 DIALOG_PREFIX = ("qq_priv_", "qq_group_")
 #: 「他说「…」，她答「…」」的抽取（写入时就是这个格式）
 PAIR = re.compile(r"他说「(.+?)」，她答「(.+?)」", re.S)
+#: 长文不存正文，节点只留说明和路径——单独认，别跟对话混
+WORK = re.compile(r"# 子功能：他说「(.+?)」，她写了 (\d+) 字，开头是「(.+?)」", re.S)
+WORK_PATH = re.compile(r"# 执行：正文在 (.+?)（")
+#: 长文行的标记（拼装时据此换句式）
+WORK_TAG = "\x00"
 
 
 def _pairs(node):
@@ -56,6 +61,15 @@ def recall(cg, session, query, budget_tokens=BUDGET_TOKENS):
         if not nid.startswith(DIALOG_PREFIX):
             continue
         stat["cand"] += 1
+        mw = WORK.search(str(node.get("content") or ""))
+        if mw:
+            him, n, head = mw.group(1), mw.group(2), mw.group(3)
+            mp = WORK_PATH.search(str(node.get("content") or ""))
+            # 长文单独成句，不套「你答」壳——三层引号读着别扭
+            rows.append((him[:MAX_ITEM_CHARS],
+                         WORK_TAG + "他请你写「" + him + "」，你写了 " + n + " 字，开头「" + head + "」" +
+                         ("，正文在 " + mp.group(1) if mp else "")))
+            continue
         for him, her in _pairs(node):
             rows.append((him[:MAX_ITEM_CHARS], her[:MAX_ITEM_CHARS]))
 
@@ -76,6 +90,11 @@ def recall(cg, session, query, budget_tokens=BUDGET_TOKENS):
     stat["chars"] = used
 
     lines = ["## 你以前碰上类似的，是这么说的（原句，照这个口气）"]
-    lines += ["- 他说「" + him + "」，你答「" + her + "」" for him, her in kept]
+    for him, her in kept:
+        if her.startswith(WORK_TAG):
+            # 长文的 him 已经是「他请你写」的内容，别再套一层「他说」
+            lines.append("- " + her[len(WORK_TAG):] + "。要原文就照那个路径去读，读不读由你判断")
+        else:
+            lines.append("- 他说「" + him + "」，你答「" + her + "」")
     lines.append("以上都是真发生过的原话。口气、长短都照它来，别另起一套说法。")
     return chr(10).join(lines), stat
