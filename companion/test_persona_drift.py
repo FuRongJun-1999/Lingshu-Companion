@@ -829,3 +829,23 @@ def test_negative_memory_respects_the_scope(tmp_path):
 def test_scope_prefix_parses_in_the_command():
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     assert "[群]" in src and "[私]" in src
+
+def test_second_offence_builds_a_capsule(tmp_path):
+    """二犯要落到 experience_consolidation：两个独立轨迹 + 回执才组得出 capsule。"""
+    import lessons
+    from md_cg.mdcos import MdCGOS
+    base = tmp_path / "sb"
+    base.mkdir()
+    (base / ".memory-rsi-sandbox.json").write_text(
+        '{"schema": 1, "purpose": "offline-memory-rsi"}', encoding="utf-8")
+    graph = base / "graph"
+    graph.mkdir()
+    lessons.set_root(graph)
+    cg = MdCGOS(str(graph), autoflush=1)
+
+    lessons.record_negative(cg, "搁这儿啥", "在这里干啥", scope="group")
+    lessons.record_negative(cg, "搁这儿啥", "在这里干啥", scope="group")
+    caps = [n for n in cg.index.get("nodes") or {} if n.startswith("experience_capsule_")]
+    assert caps, "二犯没组出 capsule"
+    assert lessons.check(cg, "搁这儿啥", "group")[0] == "rewrite"
+    lessons.set_root(None)

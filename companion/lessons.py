@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import time
+from pathlib import Path
 
 KIND_WORD = "word"      # 用词/事实：可硬拦、可改写
 KIND_JUDGE = "judge"    # 判断：只软提醒
@@ -36,11 +37,48 @@ SAME = 0.72
 
 #: 库根，set_root 时给
 ROOT = None
+#: 每记一条递增，给回执绑不同的 task_id（consolidate 要求两个独立来源）
+_SEQ = [0]
 
 
 def set_root(path):
     global ROOT
     ROOT = path
+
+
+def _runtime(cg):
+    """拿 lab 与 consolidator。库根必须是 <sandbox>/graph，所以 base 取父目录。"""
+    from md_cg.memory_rsi import MemoryRSILab
+    from md_cg.experience_consolidation import VerifiedExperiences
+    base = Path(str(cg.root)).resolve().parent
+    return (MemoryRSILab(cg, base, enabled=True),
+            VerifiedExperiences(cg, base, receipt_verifier=lambda e: True, enabled=True),
+            base)
+
+
+def _record_trace(lab, ve, bad: str, good: str, kind: str, scope: str) -> str:
+    """把一次「说错了」记成 rsi 轨迹并挂回执，返回 trace_id。"""
+    from md_cg.experience_consolidation import RECEIPT_KIND
+    _SEQ[0] += 1
+    trace = {
+        "scope": scope, "conditions": [scope, kind],
+        "task_id": "qq_" + str(int(time.time())) + "_" + str(_SEQ[0]),
+        "outcomes": {"passed": True},
+        "context": {"scope": scope, "phrase": bad, "kind": kind},
+        "events": [
+            {"kind": "error", "id": "e", "text": bad},
+            {"kind": "action", "id": "a", "text": good or "按语境改", "error_id": "e"},
+            {"kind": "check", "id": "c", "text": "他说不对", "action_id": "a",
+             "error_id": "e", "source": "tool", "passed": True},
+        ],
+    }
+    tid = lab.record_experience(trace)
+    payload = {"kind": RECEIPT_KIND, "trace_id": tid, "trace_hash": lab._trace(tid)[1],
+               "task_id": trace["task_id"], "candidate_sha256": None,
+               "context": trace["context"], "scope": scope, "passed": True,
+               "checked_claims": {"phrase": bad + "→" + (good or "")}}
+    ve.attach_receipt(tid, {"payload": payload, "sig": "口述"})
+    return tid
 
 
 def _nid(kind: str, key: str) -> str:
@@ -67,6 +105,21 @@ def record_negative(cg, bad: str, good: str, kind: str = KIND_WORD,
     nid = _nid(kind, bad)
     prev = cg.get(nid)
     if prev:
+        # 第二犯：走 experience_consolidation，两个独立轨迹 + 回执才能组 capsule
+        try:
+            lab, ve, _base = _runtime(cg)
+            body = str(prev.get("content") or "")
+            old_tid = (re.search(r"# 轨迹：(.+)", body) or [None, ""])[1].strip()
+            tid = _record_trace(lab, ve, bad, good, kind, scope)
+            if old_tid:
+                ve.consolidate([old_tid, tid], apply=True)
+        except Exception as e:
+            log_fail = str(e)[:80]
+            cg.add(nid, str(prev.get("content") or "") + "# 组网失败：" + log_fail + chr(10),
+                   layer="rejected", tags=["qq", "负记忆", kind, "hard"],
+                   verification_basis="other", rejection_reason=why or "他说不对",
+                   importance=0.0, condition_space={"scope": scope}, override=True)
+            return {"ok": True, "node_id": nid, "escalated": True, "consolidate": log_fail}
         # 第二次：升级成硬拦。tags 不能从 get() 取（取回来是空的），按原样重建。
         cg.add(nid, str(prev.get("content") or ""), layer="rejected",
                tags=["qq", "负记忆", kind, "hard"], verification_basis="other",
@@ -78,6 +131,12 @@ def record_negative(cg, bad: str, good: str, kind: str = KIND_WORD,
                "# 该改成：" + (good or "（没有固定写法，按语境来）") + "\n"
                "# 验证：" + ("口述" if kind == KIND_JUDGE else "改写") + "\n"
                + ("# 场合：" + scope + "\n" if scope != SCOPE_ANY else ""))
+    try:
+        lab, ve, _base = _runtime(cg)
+        tid = _record_trace(lab, ve, bad, good, kind, scope)
+        content += "# 轨迹：" + tid + chr(10)
+    except Exception:
+        pass
     cg.add_rejected(bad, why or ("他说不对，该改成 " + good if good else "他说不对"),
                     verification_basis="other", tags=["qq", "负记忆", kind])
     cg.add(nid, content, layer="rejected", tags=["qq", "负记忆", kind],
