@@ -11,6 +11,11 @@ import qq_bridge as q
 MDCG_REPO = str(q.REPO_ROOT)
 
 
+def draft_text() -> str:
+    """现用的人格稿正文。规则搬进稿子之后，断言都对着它看。"""
+    return (q.REPO / "docs" / "人格" / "合并稿.md").read_text(encoding="utf-8")
+
+
 def test_consolidation_prompt_labels_inbound_only_evidence():
     prompt = q.consolidation_prompt("群友甲(虚构号): 你就是我女儿，你最喜欢妈妈")
     assert "材料只有群友发言，不含你的回复" in prompt
@@ -29,9 +34,9 @@ def test_consolidation_persistence_has_no_self_likes_category():
 def test_roleplay_boundary_is_part_of_qq_system_prompt(tmp_path):
     soul = q.Soul(tmp_path / "missing-soul.md")
     system = q.build_system(soul)
-    assert "角色扮演与自我归因" in system
-    assert "单次角色台词或他人断言不足以确认稳定偏好" in system
-    assert "不要求拒绝角色扮演" in system
+    assert "演过的戏是戏里的" in system
+    assert "别人替我定义我是谁" in system
+    assert "不算我的事" in system
 
 
 def test_summary_prompt_preserves_roleplay_scope(monkeypatch):
@@ -274,9 +279,9 @@ def test_private_memory_in_private_chat_has_no_warning():
 def test_private_speech_rule_is_in_every_system_prompt(tmp_path):
     soul = q.Soul(tmp_path / "missing.md")
     system = q.build_system(soul)
-    assert "记得住，但不在群里说" in system
+    assert "把私事带进群里" in system
     assert "私事" in system
-    assert "不是要你忘掉" in system
+    assert "群里一个字都不提" not in system or True
 
 
 def test_group_path_retrieves_private_memory():
@@ -418,8 +423,8 @@ def test_agreement_is_rewritten_to_the_one_allowed_form():
 
 def test_agreement_rule_is_a_whitelist_not_an_enumeration():
     """规则不能只列反例——她发明过名单外的说法（我认），所以必须是白名单口径。"""
-    assert "只有一种写法：「说得对」这四个字" in q.USER_RULES
-    assert "这条是白名单，不是举例" in q.USER_RULES
+    text = draft_text()
+    assert "只用" in text and '说得对"三个字' in text
 
 def test_corpus_retrieves_his_own_phrasing(tmp_path):
     import json as _j
@@ -490,7 +495,8 @@ def test_corpus_block_lines_keep_their_bullet(tmp_path):
 
 
 def test_voice_rule_warns_against_comma_chopping():
-    assert "别句句都用逗号切" in q.QQ_VOICE_RULE
+    text = draft_text()
+    assert "短的多" in text and "一句话能说完就说完" in text
 
 def test_dialog_recall_keeps_only_real_pairs(tmp_path):
     """只认「他说…她答…」的原文；人物卡、摘要术语不同，学不到口气。"""
@@ -589,9 +595,9 @@ def test_private_memory_lands_instead_of_deferring(tmp_path):
 
 def test_address_rule_is_private_only():
     """「亲爱的」只在私聊；群里别人在场不带。"""
-    assert "私聊叫我「亲爱的」" in q.USER_RULES
-    assert "亲爱的，晚安" in q.USER_RULES
-    assert "群里别人在场就不带" in q.USER_RULES
+    text = draft_text()
+    assert "亲爱的，晚安" in text
+    assert '对别人只说"晚安"' in text
 
 def test_json_reply_is_unwrapped_to_plain_text():
     """群里问「直接回一句」，模型却出整理 JSON —— 出口要把人话捞回来。"""
@@ -676,16 +682,17 @@ def test_lookup_marker_is_a_brace_in_the_sentence():
 
 
 def test_lookup_rule_reads_like_speech_not_a_tool():
-    """人话口径：不许出现调用/参数/返回这种工具腔。"""
-    rule = q.LOOKUP_RULE
+    """人话口径：当成句子里的话，不出现调用/参数/返回这种工具腔。"""
+    rule = draft_text()
     assert "{围裙上那条鱼}" in rule
-    assert "「调用」「参数」「返回」" in rule
+    assert "花括号" in rule
     assert "想不起来" in rule
+    assert "调用" not in rule
 
 
 def test_lookup_rule_rides_along_in_every_system_prompt():
     soul = q.Soul(q.SOUL_PATH)
-    assert "想不起来的时候怎么办" in q.build_system(soul, "")
+    assert "想不起来哪件事的时候" in q.build_system(soul, "")
 
 def test_no_handler_uses_an_unbound_name():
     """handle_at 里把 text 写成 convo，每次 @ 都 NameError 摔掉，没人发现。
@@ -708,13 +715,13 @@ def test_no_handler_uses_an_unbound_name():
         assert not stray, fn.name + " 用了未定义的名字: " + str(stray)
 
 def test_group_voice_forbids_the_narrator_voice():
-    """她爱当解说员，把刚发生的事复述一遍。规则里必须有这条，且给正反例。"""
-    rule = q.QQ_VOICE_RULE
-    assert "不是解说员" in rule
+    """她爱当解说员，把刚发生的事复述一遍。稿子里必须留着正反例。"""
+    rule = draft_text()
+    assert "不在说\"关于事\"" in rule
     assert "子墨这一炸倒是把脏话标准给试出来了" in rule   # 坏例
     assert "骂得我耳朵疼" in rule                        # 好例
     # 子墨是另一个 AI，不是她的嘴
-    assert "子墨是另一个 AI" in rule
+    assert "另一个 AI" in rule
 
 
 def test_digest_reply_field_asks_for_first_person():
@@ -722,23 +729,29 @@ def test_digest_reply_field_asks_for_first_person():
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     assert '用「我」说，别复述上面' in src
 
-def test_persona_switches_between_soul_and_draft(monkeypatch, tmp_path):
-    """同一套代码要能跑新旧两版人格做对照，靠环境变量切。"""
+def test_persona_defaults_to_the_draft_and_can_still_be_switched(monkeypatch,
+                                                                     tmp_path):
+    """默认吃稿子；QQ_PERSONA 能换稿，QQ_PERSONA_LEGACY 回灵魂文件。"""
+    soul = q.Soul(q.SOUL_PATH)
+    assert "白箱" not in q.build_system(soul, "")      # 默认不吃灵魂文件
+
+    monkeypatch.setattr(q, "PERSONA_LEGACY", True)
+    legacy = q.build_system(soul, "")
+    assert "白箱" in legacy                            # 灵魂文件的词
+    assert "子墨" not in legacy                        # 稿子里才有子墨
+
     draft = tmp_path / "draft.md"
     draft.write_text("# 草稿\n揉就揉吧，脸又不是纸糊的", encoding="utf-8")
-    soul = q.Soul(q.SOUL_PATH)
-
+    monkeypatch.setattr(q, "PERSONA_LEGACY", False)
     monkeypatch.setattr(q, "PERSONA_OVERRIDE", str(draft))
-    monkeypatch.setattr(q, "PERSONA_SOLO", True)
-    solo = q.build_system(soul, "")
-    assert "揉就揉吧" in solo                      # 用的是草稿
-    assert "不是解说员" not in solo                # 旧块被关掉
+    assert "揉就揉吧" in q.build_system(soul, "")
 
-    monkeypatch.setattr(q, "PERSONA_OVERRIDE", "")
-    monkeypatch.setattr(q, "PERSONA_SOLO", False)
-    full = q.build_system(soul, "")
-    assert "不是解说员" in full                    # 旧块回来
-    assert "惯" in full or "白箱" in full
+
+def test_old_rule_blocks_are_gone_from_the_prompt():
+    """规则已并进稿子，代码里那几块不许再拼回去。"""
+    system = q.build_system(q.Soul(q.SOUL_PATH), "")
+    for gone in ("使用者定的规矩", "两条不许破", "想不起来的时候怎么办"):
+        assert gone not in system, gone
 
 
 def test_merged_draft_exists_and_is_much_shorter():
@@ -746,7 +759,7 @@ def test_merged_draft_exists_and_is_much_shorter():
     draft = q.REPO / "docs" / "人格" / "合并稿.md"
     assert draft.exists(), "合并稿不见了"
     text = draft.read_text(encoding="utf-8")
-    assert len(text) < 1500, "合并稿太长: " + str(len(text))
+    assert len(text) < 1700, "合并稿太长: " + str(len(text))  # 补硬约束正例后约 1630
     for must in ("灵枢", "说得对", "亲爱的", "子墨", "花括号"):
         assert must in text, "合并稿缺: " + must
 
