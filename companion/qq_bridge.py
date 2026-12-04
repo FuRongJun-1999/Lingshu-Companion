@@ -1612,9 +1612,45 @@ class Companion:
             log("反思", "回溯旧私聊失败 " + type(e).__name__ + ": " + str(e)[:80])
         return out
 
+    async def learn(self, text: str, qq: str) -> bool:
+        """私聊里用 !正 / !负 记好句和错句。记了就回一句，不进正常生成。
+
+        形式：
+          !正 这句好            —— 存正记忆
+          !负 我认 → 说得对     —— 用词错，给了正确写法
+          !负 群里在说……       —— 判断错，没固定写法
+        """
+        import lessons
+        lessons.set_root(self.mem.root if hasattr(self.mem, "root") else LIB_ROOT)
+        t = (text or "").strip()
+        if not (t.startswith("!负") or t.startswith("!正")):
+            return False
+        body = t[2:].strip()
+        if not body:
+            await self.bot.send_private(qq, "记啥？后面写上。")
+            return True
+        cg = self.mem.cg()
+        if t.startswith("!正"):
+            res = lessons.record_positive(cg, body)
+            await self.bot.send_private(qq, "记下了，这句好。" if res.get("ok") else "没记上。")
+            return True
+        bad, _, good = body.partition("→")
+        kind = lessons.KIND_WORD if good.strip() else lessons.KIND_JUDGE
+        res = lessons.record_negative(cg, bad.strip(), good.strip(), kind)
+        if not res.get("ok"):
+            await self.bot.send_private(qq, "没记上。")
+        elif res.get("escalated"):
+            await self.bot.send_private(qq, "这条犯第二次了，以后直接拦。")
+        else:
+            await self.bot.send_private(qq, "记下了。再犯就拦。")
+        log("负记忆", "记 " + bad.strip()[:30])
+        return True
+
     async def handle_private(self, ev, qq: str, nick: str):
         text = msg_text(ev.get("message"))
         conv = "private:" + qq
+        if await self.learn(text, qq):
+            return
         # 他在要文字就给创作档：1000 字、允许换行；日常仍是一句 30 字
         long = wants_long(text)
         mems = self.mem.search(text, k=4, allow_private=True)
@@ -1782,6 +1818,21 @@ class Companion:
             if not cand:
                 return None
             cand = unwrap_json_reply(cand)
+            # 负记忆：用词类直接换/打回，判断类只记一笔不拦
+            import lessons
+            lessons.set_root(LIB_ROOT)
+            _v, _hits = lessons.check(self.mem.cg(), cand)
+            if _v == "rewrite":
+                fixed = lessons.apply_rewrite(cand, _hits)
+                if fixed != cand:
+                    log("负记忆", "改写：" + _hits[0]["bad"] + " → " + _hits[0]["good"][:20])
+                    cand = fixed
+            elif _v == "block":
+                log("负记忆", "打回：" + _hits[0]["bad"][:30])
+                cur = (user + "\n\n" + "（「" + _hits[0]["bad"] + "」这个说法他说过不对"
+                       + ("，该写成「" + _hits[0]["good"] + "」" if _hits[0]["good"] else "")
+                       + "。重说一遍。）")
+                continue
             # 话里写了花括号 → 替她去灵枢翻，翻到再让她把话说完（只翻一轮，防打转）
             if LOOKUP.search(cand) and conv:
                 cand = await self.lookup_and_continue(system, cur, cand, conv, cap, long)

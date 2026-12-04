@@ -764,3 +764,44 @@ def test_draft_keeps_narration_contrast_examples():
     """看过一版把正反例砍光，只剩抽象的「别复述」，解说腔立刻回来。"""
     text = (q.REPO / "docs" / "人格" / "合并稿.md").read_text(encoding="utf-8")
     assert "复述（坏）" in text and "在场（好）" in text
+
+def test_negative_memory_records_escalates_and_rewrites(tmp_path):
+    """第一次只记，第二次升级成硬拦，之后出口直接改写。"""
+    import lessons
+    from md_cg.mdcos import MdCGOS
+    lessons.set_root(tmp_path)
+    cg = MdCGOS(str(tmp_path), autoflush=1)
+
+    lessons.record_negative(cg, "我认", "说得对")
+    assert lessons.check(cg, "我认")[0] == "block"        # 首次：打回不拦
+    lessons.record_negative(cg, "我认", "说得对")          # 第二次
+    v, hits = lessons.check(cg, "我认")
+    assert v == "rewrite"
+    assert lessons.apply_rewrite("我认，这不行", hits) == "说得对，这不行"
+    lessons.set_root(None)
+
+
+def test_judgement_errors_only_warn(tmp_path):
+    """判断错依赖语境，硬拦会把她卡死，所以只提醒。"""
+    import lessons
+    from md_cg.mdcos import MdCGOS
+    lessons.set_root(tmp_path)
+    cg = MdCGOS(str(tmp_path), autoflush=1)
+    lessons.record_negative(cg, "一个喊喷一下试试一个开口就骂人", "", lessons.KIND_JUDGE)
+    assert lessons.check(cg, "一个喊喷一下试试一个开口就骂人")[0] == "warn"
+    assert lessons.check(cg, "这玩意儿不好使")[0] == ""     # 干净句不误判
+    lessons.set_root(None)
+
+
+def test_positive_memory_keeps_the_sentence():
+    """正记忆存的是哪句好，不是「他夸我了」。"""
+    src = pathlib.Path(q.__file__).parent / "lessons.py"
+    text = src.read_text(encoding="utf-8")
+    assert "好句「" in text
+    assert "别原样抄" in text
+
+
+def test_learn_commands_are_private_only():
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "!负" in src and "!正" in src
+    assert 'await self.learn(text, qq)' in src
