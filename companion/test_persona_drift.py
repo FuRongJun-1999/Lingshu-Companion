@@ -415,3 +415,43 @@ def test_agreement_rule_is_a_whitelist_not_an_enumeration():
     """规则不能只列反例——她发明过名单外的说法（我认），所以必须是白名单口径。"""
     assert "只有一种写法：「说得对」这四个字" in q.USER_RULES
     assert "这条是白名单，不是举例" in q.USER_RULES
+
+def test_corpus_retrieves_his_own_phrasing(tmp_path):
+    import json as _j
+    d = tmp_path / "corpus"
+    d.mkdir()
+    (d / "chat_user.jsonl").write_text(_j.dumps(
+        {"src": "t", "text": "那我可以摸摸头么？"}, ensure_ascii=False) + chr(10)
+        + _j.dumps({"src": "t", "text": "今天很晚了，我们休息吧"}, ensure_ascii=False) + chr(10),
+        encoding="utf-8")
+    from corpus import Corpus
+    c = Corpus(d)
+    assert len(c) == 2
+    hits = c.search("摸摸头", 2)
+    assert hits and "摸摸头" in hits[0]
+    block = c.block("摸摸头")
+    assert "他平时是这么说话的" in block
+    assert "摸摸头" in block
+
+
+def test_empty_corpus_degrades_quietly(tmp_path):
+    from corpus import Corpus
+    c = Corpus(tmp_path / "nope")
+    assert len(c) == 0
+    assert c.search("随便什么") == []
+    assert c.block("随便什么") == ""
+
+
+def test_chat_source_outranks_work_source(tmp_path):
+    """同样命中时口语优先——工作命令不像「他说话」。"""
+    import json as _j
+    d = tmp_path / "corpus"
+    d.mkdir()
+    (d / "chat_user.jsonl").write_text(
+        _j.dumps({"src": "chat", "text": "摸摸头哦，以后也给你带布丁"}, ensure_ascii=False) + chr(10),
+        encoding="utf-8")
+    (d / "dsh_user.jsonl").write_text(
+        _j.dumps({"text": "摸摸头这个功能改一下"}, ensure_ascii=False) + chr(10), encoding="utf-8")
+    from corpus import Corpus
+    c = Corpus(d)
+    assert c.search("摸摸头", 2)[0].startswith("摸摸头哦")

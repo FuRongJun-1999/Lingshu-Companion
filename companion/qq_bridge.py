@@ -54,12 +54,16 @@ LIB_ROOT = Path(_CFG.get("memoryLib") or "D:/program/AEIS/data/mdcg-companion")
 REPO_ROOT = Path(_CFG.get("memoryRepo") or "D:/program/dsh-memory-main")
 ONEBOT_CFG = Path(_CFG.get("onebotConfig") or "")
 DATA_DIR = Path(_CFG.get("dataDir") or (REPO / "data" / "qq"))
+# 语料库（他的原话，私人文，不进仓库）。缺省落 DATA_DIR/corpus
+CORPUS_DIR = Path(_CFG.get("corpusDir") or (DATA_DIR / "corpus"))
 TRUST_PATH = DATA_DIR / "qq_trust.json"
 GROUP_CFG = DATA_DIR / "qq_groups.json"
 
 OWNER_QQ = str(_CFG.get("ownerQQ") or "")
 OWNER_NAME = str(_CFG.get("ownerName") or "主人")
 SELF_QQ = str(_CFG.get("selfQQ") or "")
+from corpus import Corpus
+
 SESSION = "qq-companion"
 
 # 上下文预算（2026-12-02 定）：模型窗口 380k tok，实际只用 1.5%，
@@ -1300,6 +1304,12 @@ class Companion:
         self.history = History(DATA_DIR / "qq_history.json")
         self.group_allow = load_group_whitelist()   # 空集 = 不限制
         self.at_queue = deque()    # 被 @ 的消息，单独排队回复，不混入 10 条批次
+        # 语料库：他的原话。取不到就是空的，不影响主链。
+        self.corpus = Corpus(CORPUS_DIR)
+        if len(self.corpus):
+            log("语料", str(len(self.corpus)) + " 条他的原话")
+        else:
+            log("语料", "空（" + (self.corpus.error or "未建库") + "）")
         self.daylog = deque(maxlen=2000)   # 当天原始群消息，供夜间整理
         self.last_consolidate = 0.0
         self.llm = LLM(load_key(PROVIDER["key_ref"]))
@@ -1434,6 +1444,7 @@ class Companion:
         system = build_system(self.soul, "\n\n".join(
             p for p in [self.self_block(
                             "private" if conv.startswith("private:") else "group"),
+                        self.corpus.block(text),
                         fmt_mem(mems, self.trust,
                                 audience="private" if conv.startswith("private:") else "group"),
                         hist] if p))
@@ -1572,6 +1583,7 @@ class Companion:
             self.soul, "\n\n".join(
                 p for p in [self.self_block(
                                 "private" if conv.startswith("private:") else "group"),
+                            self.corpus.block(convo[:400]),
                             fmt_mem(mems, self.trust,
                                     audience="private" if conv.startswith("private:") else "group"),
                             hist] if p))
@@ -1605,6 +1617,7 @@ class Companion:
             self.soul, "\n\n".join(
                 p for p in [self.self_block(
                                 "private" if conv.startswith("private:") else "group"),
+                            self.corpus.block(convo[:400]),
                             fmt_mem(mems, self.trust,
                                     audience="private" if conv.startswith("private:") else "group"),
                             hist] if p))
