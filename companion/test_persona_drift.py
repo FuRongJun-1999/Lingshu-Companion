@@ -721,3 +721,31 @@ def test_digest_reply_field_asks_for_first_person():
     """同一次调用既要总结又要接话，reply 的说明不被带偏才不会写成总结。"""
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     assert '用「我」说，别复述上面' in src
+
+def test_persona_switches_between_soul_and_draft(monkeypatch, tmp_path):
+    """同一套代码要能跑新旧两版人格做对照，靠环境变量切。"""
+    draft = tmp_path / "draft.md"
+    draft.write_text("# 草稿\n揉就揉吧，脸又不是纸糊的", encoding="utf-8")
+    soul = q.Soul(q.SOUL_PATH)
+
+    monkeypatch.setattr(q, "PERSONA_OVERRIDE", str(draft))
+    monkeypatch.setattr(q, "PERSONA_SOLO", True)
+    solo = q.build_system(soul, "")
+    assert "揉就揉吧" in solo                      # 用的是草稿
+    assert "不是解说员" not in solo                # 旧块被关掉
+
+    monkeypatch.setattr(q, "PERSONA_OVERRIDE", "")
+    monkeypatch.setattr(q, "PERSONA_SOLO", False)
+    full = q.build_system(soul, "")
+    assert "不是解说员" in full                    # 旧块回来
+    assert "惯" in full or "白箱" in full
+
+
+def test_merged_draft_exists_and_is_much_shorter():
+    """合并稿要明显短于旧的一坨，否则砍了等于没砍。"""
+    draft = q.REPO / "docs" / "人格" / "合并稿.md"
+    assert draft.exists(), "合并稿不见了"
+    text = draft.read_text(encoding="utf-8")
+    assert len(text) < 1500, "合并稿太长: " + str(len(text))
+    for must in ("灵枢", "说得对", "亲爱的", "子墨", "花括号"):
+        assert must in text, "合并稿缺: " + must

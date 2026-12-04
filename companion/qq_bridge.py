@@ -1052,12 +1052,35 @@ def wants_long(text: str) -> bool:
     return any(k in t for k in LONG_TRIGGERS)
 
 
+#: 人格稿切换：设 QQ_PERSONA 指向一个 md 就用它顶掉灵魂文件，空则用灵魂。
+#: 留这个口子是为了同一套代码能跑新旧两版人格做对照，测完再定用哪版。
+PERSONA_OVERRIDE = os.environ.get("QQ_PERSONA") or ""
+
+
+def persona_text(soul: Soul) -> str:
+    """当前该用的人格正文。"""
+    if PERSONA_OVERRIDE:
+        try:
+            return Path(PERSONA_OVERRIDE).read_text(encoding="utf-8")
+        except Exception:
+            log("人格", "读不到 " + PERSONA_OVERRIDE + "，退回灵魂文件")
+    return soul.text()
+
+
+#: 只吃人格文件、不叠代码里那七块。合并稿已经把旧规则收进去了，
+#: 两块同时上会重复说一遍，对比也就不公平了。
+PERSONA_SOLO = os.environ.get("QQ_PERSONA_SOLO") in ("1", "true", "yes")
+
+
 def build_system(soul: Soul, extra: str = "", limit: int = REPLY_MAX_CHARS) -> str:
-    parts = [soul.text(), SELF_BOUNDARY_RULE, PRIVATE_SPEECH_RULE,
-             USER_RULES, HARD_RULES, QQ_VOICE_RULE, REFUSE_RULE]
+    parts = [persona_text(soul)]
+    if not PERSONA_SOLO:
+        parts += [SELF_BOUNDARY_RULE, PRIVATE_SPEECH_RULE, USER_RULES,
+                  HARD_RULES, QQ_VOICE_RULE, REFUSE_RULE]
     if extra:
         parts.append(extra)
-    parts.append(LOOKUP_RULE)
+    if not PERSONA_SOLO:
+        parts.append(LOOKUP_RULE)
     if limit > REPLY_MAX_CHARS:
         parts.append("## 输出要求\n他在让你写东西，这次放得开：可以分段、可以有换行，"
                      "写到把事说完为止，别为凑字数水。不加前缀、不解释、不用列表、"
