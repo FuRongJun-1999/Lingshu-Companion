@@ -111,6 +111,13 @@ GROUP_CTX_RECENT = 4
 PRIVATE_CTX_RECENT = 20
 PROACTIVE_PER_MIN = 3
 REPLY_MAX_CHARS = 30
+#: 创作档上限。她喜欢写东西，日常 30 字根本装不下——但平时也不该放开发长文，
+#: 所以按**对方是不是在要文字**来切档，默认还是日常。
+LONG_MAX_CHARS = 1000
+#: 触发创作档的说法（只在私聊认，群里没人会点她写故事）
+LONG_TRIGGERS = ("写一段", "写一篇", "写个", "写点", "写长", "继续写", "接着写", "续写",
+                 "故事", "小说", "编个", "剧本", "来一段", "来一篇", "1000字", "一千字",
+                 "写写", "作文", "段落")
 
 #: 入站隐私探测关键词（命中就降信任，3 次拉黑）
 PRIVACY_KEYS = (
@@ -989,14 +996,29 @@ def unwrap_json_reply(text: str) -> str:
     return t
 
 
-def build_system(soul: Soul, extra: str = "") -> str:
+def wants_long(text: str) -> bool:
+    """这句是不是在要文字（要长文），命中任一触发词即算。
+
+    故意只认明确说法：日常「写个方案」也算，但那本来就该多写两句，
+    误判成本低于把一千字的故事截成三十字。
+    """
+    t = (text or "")
+    return any(k in t for k in LONG_TRIGGERS)
+
+
+def build_system(soul: Soul, extra: str = "", limit: int = REPLY_MAX_CHARS) -> str:
     parts = [soul.text(), SELF_BOUNDARY_RULE, PRIVATE_SPEECH_RULE,
              USER_RULES, HARD_RULES, QQ_VOICE_RULE, REFUSE_RULE]
     if extra:
         parts.append(extra)
-    parts.append("## 输出要求\n只说你要说的话，不超过 "
-                 + str(REPLY_MAX_CHARS) +
-                 " 字。不加前缀、不解释、不用列表、不写「作为AI」。")
+    if limit > REPLY_MAX_CHARS:
+        parts.append("## 输出要求\n他在让你写东西，这次放得开：可以分段、可以有换行，"
+                     "写到把事说完为止，别为凑字数水。不加前缀、不解释、不用列表、"
+                     "不写「作为AI」，标题和作者名都不要。")
+    else:
+        parts.append("## 输出要求\n只说你要说的话，不超过 "
+                     + str(limit) +
+                     " 字。不加前缀、不解释、不用列表、不写「作为AI」。")
     text = "\n\n".join(p for p in parts if p)
     # 总量封顶：超了先砍记忆，再砍规范，灵魂永远不砍
     if len(text) > SYSTEM_MAX_CHARS:
@@ -1523,6 +1545,8 @@ class Companion:
     async def handle_private(self, ev, qq: str, nick: str):
         text = msg_text(ev.get("message"))
         conv = "private:" + qq
+        # 他在要文字就给创作档：1000 字、允许换行；日常仍是一句 30 字
+        long = wants_long(text)
         mems = self.mem.search(text, k=4, allow_private=True)
         hist = self.history.render(conv)
         system = build_system(self.soul, "\n\n".join(
@@ -1532,11 +1556,12 @@ class Companion:
                         self.corpus.block(text),
                         fmt_mem(mems, self.trust,
                                 audience="private" if conv.startswith("private:") else "group"),
-                        hist] if p))
+                        hist] if p),
+            limit=LONG_MAX_CHARS if long else REPLY_MAX_CHARS)
         user = fmt_msgs([{"qq": qq, "nick": nick, "text": text}]) + \
             "\n\n他在跟你私聊。"
         # 私聊只有他，允许提他
-        reply = await self.speak(system, user, allow_owner_refs=True)
+        reply = await self.speak(system, user, allow_owner_refs=True, long=long)
         if reply is None:
             self.stats["blocked"] = self.stats.get("blocked", 0) + 1
             return
@@ -1574,7 +1599,8 @@ class Companion:
             log("翻旧账", conv + " 命中 " + str(stat["kept"]) + " 对 / " + str(stat["chars"]) + " 字")
         return block
 
-    async def review_output(self, text: str, allow_owner_refs: bool = False):
+    async def review_output(self, text: str, allow_owner_refs: bool = False,
+                            nl_ok: bool = False):
         """专项验收模型：只看要发出去的那一句，不看上下文会话。
 
         allow_owner_refs=True 时放行提到__OWNER__的指代（他自己 @ 或私聊时）。
@@ -1585,7 +1611,7 @@ class Companion:
         hit = [k for k in OUT_PRIVACY_KEYS if k in t]
         if hit:
             return False, "含隐私词：" + "、".join(hit[:3])
-        if "\n" in t:
+        if "\n" in t and not nl_ok:
             return False, "含换行"
         bad = [k for k in OUT_BANNED_PHRASES if k in t]
         if bad:
@@ -1624,8 +1650,13 @@ class Companion:
         return False, "验收调用失败"
 
     async def speak(self, system: str, user: str, rounds: int = 3,
-                    allow_owner_refs: bool = False):
-        """生成 → 验收 → 不过就打回重生成。三轮都不过就不发。"""
+                    allow_owner_refs: bool = False, long: bool = False):
+        """生成 → 验收 → 不过就打回重生成。三轮都不过就不发。
+
+        long=True 是创作档：上限放到 LONG_MAX_CHARS 并允许换行；
+        日常仍是 REPLY_MAX_CHARS 且一句话收尾（结尾标点由 finalize 去掉）。
+        """
+        cap = LONG_MAX_CHARS if long else REPLY_MAX_CHARS
         cur = user
         for rnd in range(1, rounds + 1):
             raw = self.llm.chat(system, cur).strip()
@@ -1633,11 +1664,11 @@ class Companion:
                 self.stats["errors"] = self.stats.get("errors", 0) + 1
                 log("LLM失败", raw[:140])
                 return None
-            cand = finalize_reply(raw[:REPLY_MAX_CHARS * 3])
+            cand = finalize_reply(raw[:cap * 3])
             if not cand:
                 return None
             cand = unwrap_json_reply(cand)
-            ok, reason = await self.review_output(cand, allow_owner_refs)
+            ok, reason = await self.review_output(cand, allow_owner_refs, nl_ok=long)
             if ok:
                 return cand
             log("打回", "第 " + str(rnd) + " 次：" + reason[:90])

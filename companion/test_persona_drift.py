@@ -612,3 +612,24 @@ def test_group_digest_asks_for_enough_tokens():
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     i = src.index("五个字段")
     assert "max_tokens=900" in src[i:i + 400]
+
+def test_long_text_is_triggered_only_by_asking_for_writing():
+    assert q.wants_long("写个故事") and q.wants_long("继续写") and q.wants_long("来一段")
+    assert not q.wants_long("晚安") and not q.wants_long("我想吃布丁")
+    assert q.LONG_MAX_CHARS >= 800 > q.REPLY_MAX_CHARS
+
+
+def test_long_tier_changes_the_output_requirement():
+    """创作档要放开字数与换行；日常档仍是一句 30 字。"""
+    soul = q.Soul(q.SOUL_PATH)
+    long_sys = q.build_system(soul, "", limit=q.LONG_MAX_CHARS)
+    short_sys = q.build_system(soul, "")
+    assert "放得开" in long_sys and "可以分段" in long_sys
+    assert "不超过 30 字" in short_sys
+
+
+def test_review_lets_newlines_through_only_in_long_mode():
+    """1000 字的稿子一定带换行，日常档那条「含换行」必须按档放行。"""
+    assert "nl_ok" in q.Companion.review_output.__code__.co_varnames
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert 'if "\\n" in t and not nl_ok:' in src
