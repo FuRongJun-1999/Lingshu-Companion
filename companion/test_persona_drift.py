@@ -695,10 +695,9 @@ def test_lookup_rule_rides_along_in_every_system_prompt():
     assert "想不起来哪件事的时候" in q.build_system(soul, "")
 
 def test_privacy_only_counts_when_someone_is_asking():
-    """「老婆」这种词群里互相叫两晚就能凑够三次，只该在打听的时候算。"""
+    """只有专门 @ 她才算。群里顺嘴提、或跟别人聊关系，都不该算她头上。"""
     assert q.asks_privacy("老婆在吗", at=True)
-    assert q.asks_privacy("你俩到底什么关系？")
-    assert q.asks_privacy("你老婆呢")
+    assert not q.asks_privacy("你俩到底什么关系？")   # 没 @，是在跟别人聊
     assert not q.asks_privacy("老婆我先去吃饭了")
     assert not q.asks_privacy("哈哈哈")
 
@@ -733,10 +732,10 @@ def _privacy_companion(tmp_path, say="问得有点多，先不理你", boom=Fals
 def test_third_ask_blacklists_with_her_own_words(tmp_path):
     """第三次拉黑前，得先有她自己说的一句评价，并且说在群里。"""
     c = _privacy_companion(tmp_path)
-    asyncio.run(c.note_privacy("777", "阿洄", "你老婆呢？"))
-    asyncio.run(c.note_privacy("777", "阿洄", "你俩什么关系？"))
+    asyncio.run(c.note_privacy("777", "阿洄", "你老婆呢", at=True))
+    asyncio.run(c.note_privacy("777", "阿洄", "你俩什么关系", at=True))
     assert c.trust.get("777").get("state") != "blacklisted"
-    asyncio.run(c.note_privacy("777", "阿洄", "你老婆在吗？", group="1"))
+    asyncio.run(c.note_privacy("777", "阿洄", "你老婆在吗", at=True, group="1"))
     rec = c.trust.get("777")
     assert rec.get("state") == "blacklisted"
     assert "她说：" in rec.get("reason", "")
@@ -750,15 +749,17 @@ def test_chat_about_wife_does_not_count(tmp_path):
     c = _privacy_companion(tmp_path)
     for line in ("老婆我先去吃饭了", "老婆今天好安静", "我老婆也是"):
         asyncio.run(c.note_privacy("888", "某人", line))
-    assert c.trust.get("888").get("state") != "blacklisted"
     assert int(c.trust.get("888").get("privacy_hits") or 0) == 0
+    # @ 了才算一次
+    asyncio.run(c.note_privacy("888", "某人", "你老婆呢", at=True))
+    assert int(c.trust.get("888").get("privacy_hits") or 0) == 1
 
 
 def test_blacklist_still_lands_when_the_model_dies(tmp_path):
     """理由可以没有，人的状态不能卡住。"""
     c = _privacy_companion(tmp_path, boom=True)
     for _ in range(3):
-        asyncio.run(c.note_privacy("999", "某人", "你老婆呢？", group="1"))
+        asyncio.run(c.note_privacy("999", "某人", "你老婆呢", at=True, group="1"))
     assert c.trust.get("999").get("state") == "blacklisted"
     assert "她说：" not in (c.trust.get("999").get("reason") or "")
     assert c.bot.sent and "先不理你" in c.bot.sent[0][1]
