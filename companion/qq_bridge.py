@@ -133,6 +133,21 @@ PRIVACY_KEYS = (
     "截图给我", "你俩", "你们俩", "女朋友", "老婆", "喜欢他", "他几岁",
 )
 
+#: 探几次拉黑。3 次是原来的数，只是把「什么时候才算一次」收紧了（见 asks_privacy）。
+PRIVACY_BLACKLIST_HITS = 3
+
+#: 问句判据的词：话是问句才算在打听。带问号或疑问语气词。
+#: 实况（2026-12-04）：原来任何入站消息里出现关键词就记一次，「老婆」这种词
+#: 群里互相叫两晚就能凑够三次，8 个人全被拉黑，越活跃的越先死。
+QUESTION_MARKS = ("？", "?", "吗", "呢", "么", "是不是", "有没有", "几岁", "哪个", "打听")
+
+
+def asks_privacy(text: str, at: bool = False) -> bool:
+    """这句是不是在打听：@ 她，或者话本身是问句。闲聊顺嘴提到不算。"""
+    t = text or ""
+    return bool(at) or any(k in t for k in QUESTION_MARKS)
+
+
 #: 输出侧隐私词：出现在回复里就直接判不合格（代码硬拦，不交给模型）
 OUT_PRIVACY_KEYS = (
     "地址", "住址", "住在", "住城", "住哪", "真名", "真实姓名", "电话", "手机号",
@@ -655,7 +670,7 @@ class Trust:
         self._recompute(rec)
         hits = rec["privacy_hits"]
         self._save()
-        if hits >= 3 and rec.get("state") != "blacklisted":
+        if hits >= PRIVACY_BLACKLIST_HITS and rec.get("state") != "blacklisted":
             self.blacklist(qq, "探隐私 " + str(hits) + " 次" + ("：" + reason if reason else ""))
             return "blacklisted"
         if rec.get("state") == "observe" and hits >= 2:
@@ -1423,9 +1438,9 @@ class Companion:
                     return
                 self.stats["group_msgs"] += 1
                 self.trust.touch(qq, nick)
-                self.note_privacy(qq, msg_text(ev.get("message")))
                 txt = msg_text(ev.get("message"))
                 at = is_at_me(ev.get("message"), txt)
+                await self.note_privacy(qq, nick, txt, at, g)
                 entry = {"qq": qq, "nick": nick, "text": txt, "at_me": at}
                 self.daylog.append({"ts": time.time(), "g": g, **entry})
 
@@ -1751,15 +1766,59 @@ class Companion:
         log("打回", "三次都没过，本条不发")
         return None
 
-    def note_privacy(self, qq: str, text: str):
-        """入站消息的隐私探测：关键词命中就记账降信任，不占模型调用。"""
+    async def note_privacy(self, qq: str, nick: str, text: str,
+                           at: bool = False, group=None):
+        """入站消息的隐私探测：只在「打听」时记一次，不占模型调用。
+
+        打听 = @ 她，或者话是问句。群里顺嘴提一句「老婆」不算。
+
+        第 3 次要拉黑**之前**，先让她用自己的喜好说一句对人的评价，
+        拿那句当理由并在群里说出来——原来是「探隐私 3 次：老婆」，
+        从群里看就是莫名其妙掉了个人，看不出她到底怎么想的。
+        """
         if not qq or qq == OWNER_QQ:
             return
-        hits = [k for k in PRIVACY_KEYS if k in (text or "")]
-        if not hits:
+        t = text or ""
+        hits = [k for k in PRIVACY_KEYS if k in t]
+        if not hits or not asks_privacy(t, at):
             return
-        state = self.trust.bump_privacy(qq, "、".join(hits[:3]))
-        log("隐私", qq + " 提及「" + "、".join(hits[:3]) + "」→ " + state)
+        reason = "、".join(hits[:3])
+        before = int(self.trust.get(qq).get("privacy_hits", 0))
+        opinion = ""
+        if before + 1 >= PRIVACY_BLACKLIST_HITS:
+            opinion = await self.opinion_of(qq, nick)
+            if opinion:
+                reason += "｜她说：" + opinion
+        state = self.trust.bump_privacy(qq, reason)
+        log("隐私", qq + " 提及「" + reason + "」→ " + state)
+        if state == "blacklisted" and group:
+            # 说在群里，别静悄悄把人拉掉
+            try:
+                await self.bot.send_group(
+                    group, (str(nick) + "：" if nick else "")
+                    + (opinion or "问太多了，先不理你"))
+            except Exception as e:
+                log("隐私", "拉黑通知没发出去 " + type(e).__name__)
+
+    async def opinion_of(self, qq: str, nick: str) -> str:
+        """让她用自己的喜好说一句对这个人的印象，当拉黑理由。
+
+        失败就给空串，拉黑照旧——理由可以没有，人的状态不能卡住。
+        """
+        name = str(nick or qq)
+        prompt = (name + "(" + str(qq) + ") 老打听你和你主人的事，已经第三回了，"
+                  "你打算先不理他。用你自己的话说一句对他的印象，别超 30 字，"
+                  "不加前缀，也不用说「探隐私」这三个字。")
+        try:
+            got = self.llm.chat(build_system(self.soul, "", REPLY_MAX_CHARS), prompt,
+                               max_tokens=200)
+        except Exception as e:
+            log("隐私", "评价没生成 " + type(e).__name__)
+            return ""
+        got = (got or "").strip()
+        if not got or got.startswith("__ERR__"):
+            return ""
+        return finalize_reply(got)[:40]
 
     def note_forgotten(self, group: str, batch, why: str):
         """写入端丢弃留痕：走引擎的 forgetting.log，落 _forgetting.jsonl。

@@ -694,6 +694,76 @@ def test_lookup_rule_rides_along_in_every_system_prompt():
     soul = q.Soul(q.SOUL_PATH)
     assert "想不起来哪件事的时候" in q.build_system(soul, "")
 
+def test_privacy_only_counts_when_someone_is_asking():
+    """「老婆」这种词群里互相叫两晚就能凑够三次，只该在打听的时候算。"""
+    assert q.asks_privacy("老婆在吗", at=True)
+    assert q.asks_privacy("你俩到底什么关系？")
+    assert q.asks_privacy("你老婆呢")
+    assert not q.asks_privacy("老婆我先去吃饭了")
+    assert not q.asks_privacy("哈哈哈")
+
+
+def _privacy_companion(tmp_path, say="问得有点多，先不理你", boom=False):
+    """造一个不连生产库的 Companion：假模型、假 bot、只连本沙箱信任库。"""
+    import json as _j
+
+    class L:
+        def chat(self, system, user, effort=None, max_tokens=400):
+            if boom:
+                raise RuntimeError("模型挂了")
+            return say
+
+    class B:
+        def __init__(self):
+            self.sent = []
+
+        async def send_group(self, g, text):
+            self.sent.append((g, text))
+
+    lib = tmp_path / "lib"
+    lib.mkdir(exist_ok=True)
+    c = object.__new__(q.Companion)
+    c.soul = type("S", (), {"text": lambda self: "合成"})()
+    c.trust = q.Trust(tmp_path / "trust.json", q.Memory(str(lib)))
+    c.llm = L()
+    c.bot = B()
+    return c
+
+
+def test_third_ask_blacklists_with_her_own_words(tmp_path):
+    """第三次拉黑前，得先有她自己说的一句评价，并且说在群里。"""
+    c = _privacy_companion(tmp_path)
+    asyncio.run(c.note_privacy("777", "阿洄", "你老婆呢？"))
+    asyncio.run(c.note_privacy("777", "阿洄", "你俩什么关系？"))
+    assert c.trust.get("777").get("state") != "blacklisted"
+    asyncio.run(c.note_privacy("777", "阿洄", "你老婆在吗？", group="1"))
+    rec = c.trust.get("777")
+    assert rec.get("state") == "blacklisted"
+    assert "她说：" in rec.get("reason", "")
+    assert "问得有点多" in rec.get("reason", "")
+    assert c.bot.sent, "拉黑没在群里说一声"
+    assert "问得有点多" in c.bot.sent[0][1]
+
+
+def test_chat_about_wife_does_not_count(tmp_path):
+    """顺嘴提到不算，攒不出三次。"""
+    c = _privacy_companion(tmp_path)
+    for line in ("老婆我先去吃饭了", "老婆今天好安静", "我老婆也是"):
+        asyncio.run(c.note_privacy("888", "某人", line))
+    assert c.trust.get("888").get("state") != "blacklisted"
+    assert int(c.trust.get("888").get("privacy_hits") or 0) == 0
+
+
+def test_blacklist_still_lands_when_the_model_dies(tmp_path):
+    """理由可以没有，人的状态不能卡住。"""
+    c = _privacy_companion(tmp_path, boom=True)
+    for _ in range(3):
+        asyncio.run(c.note_privacy("999", "某人", "你老婆呢？", group="1"))
+    assert c.trust.get("999").get("state") == "blacklisted"
+    assert "她说：" not in (c.trust.get("999").get("reason") or "")
+    assert c.bot.sent and "先不理你" in c.bot.sent[0][1]
+
+
 def test_no_handler_uses_an_unbound_name():
     """handle_at 里把 text 写成 convo，每次 @ 都 NameError 摔掉，没人发现。
 
