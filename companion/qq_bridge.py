@@ -894,9 +894,24 @@ def _scrape_json_field(text: str) -> str:
 _PUNCT = re.compile(r"[，。！？、；：,.!?;:~～\s…—─]")
 
 
+#: 撞车判据的开头长度：去掉标点后前几个字一样就算同一句。
+#: 实测（2026-12-05）她连着发「手伸过来啊，光喊我够不着」和「…光喊我撒给谁看」，
+#: 整体不相等、开头一模一样，只比全等会全漏。
+VOICE_SAME_HEAD = 5
+
+
 def same_voice(a: str, b: str) -> bool:
-    """两句去掉标点和空白后一样，就算撞车。"""
-    return bool(a) and bool(b) and _PUNCT.sub("", a) == _PUNCT.sub("", b)
+    """两句撞不撞车：去掉标点后完全一样，或者开头一模一样。
+
+    只比开头不比亚句，是有意的——同一件事换个尾巴还是同一句，
+    她会在这上面原地打转；尾巴换得多了，就算新话。
+    """
+    x, y = _PUNCT.sub("", a or ""), _PUNCT.sub("", b or "")
+    if not x or not y:
+        return False
+    if x == y:
+        return True
+    return x[:VOICE_SAME_HEAD] == y[:VOICE_SAME_HEAD] and len(x) >= VOICE_SAME_HEAD
 
 
 def unwrap_json_reply(text: str) -> str:
@@ -1671,10 +1686,12 @@ class Companion:
         bad = [k for k in OUT_BANNED_PHRASES if k in t]
         if bad:
             return False, "客服腔：" + "、".join(bad[:3])
-        if not allow_owner_refs:
-            refs = [k for k in OWNER_REFS if k in t]
-            if refs:
-                return False, "提到主人：" + "、".join(refs[:3])
+        # 提主人不算隐私，只记一笔（2026-12-05）。
+        # 早前把「符蕴道 / 我主人」当隐私词拦，结果她一谈界限就被打回三次、整条不发——
+        # 界限本来就得提到他；群里也都知道他是谁。
+        refs = [k for k in OWNER_REFS if k in t]
+        if refs and not allow_owner_refs:
+            log("验收", "提到主人，放行：" + "、".join(refs[:3]))
 
         prompt = (
             "你是验收员，只验收下面这一句话。不考虑上下文，不推测前因后果。\n"

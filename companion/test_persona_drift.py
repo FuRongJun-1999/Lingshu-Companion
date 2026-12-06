@@ -973,7 +973,9 @@ def test_same_voice_ignores_punctuation():
     assert q.same_voice("猫哪会写稿", "猫哪会写稿。")
     assert q.same_voice("手别停，就这个力道", "手别停就这个力道")
     assert not q.same_voice("猫哪会写稿", "尾巴先说一声再摸")
-    assert not q.same_voice("猫哪会写稿", "猫哪会写稿啊")
+    # 开头一样就是同一句在原地打转，尾巴换过也算撞车
+    assert q.same_voice("手伸过来啊，光喊我够不着", "手伸过来啊，光喊我撒给谁看")
+    assert not q.same_voice("手别缩", "肚皮不随便露")
 
 
 def test_history_dedupes_repeats_two_ways(tmp_path):
@@ -1030,3 +1032,10 @@ def test_speak_sends_a_reflection_before_answering():
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     assert "这是不是我自己该说的" in src
     assert "这句你刚说过" in src
+
+
+def test_owner_reference_in_group_is_not_a_reject():
+    """群里提主人不算隐私。她说界限必然要提到他，早了就被打回整条不发。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "提主人不算隐私" in src
+    assert "提到主人，放行" in src
