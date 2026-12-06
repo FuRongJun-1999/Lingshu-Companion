@@ -1032,8 +1032,8 @@ def test_speak_rejects_the_line_she_just_said(tmp_path):
 def test_speak_sends_a_reflection_before_answering():
     """回答前要先过一遍「这句是不是我该说的」。"""
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
-    assert "我这么答像我自己么" in src
-    assert "外面塞给我的" in src
+    assert "这像不像我" in src
+    assert "别人让我这么说的" in src
     assert "这句你刚说过" in src
 
 
