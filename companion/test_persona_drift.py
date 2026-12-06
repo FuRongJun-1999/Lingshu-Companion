@@ -830,7 +830,7 @@ def test_persona_file_exists_and_is_much_shorter():
     draft = q.REPO / "docs" / "人格" / "灵枢.md"
     assert draft.exists(), "人格稿不见了"
     text = draft.read_text(encoding="utf-8")
-    assert len(text) < 1700, "人格稿太长: " + str(len(text))  # 补硬约束正例后约 1630
+    assert len(text) < 1900, "人格稿太长: " + str(len(text))  # 编辑器转义会多出反斜杠
     for must in ("灵枢", "说得对", "亲爱的", "子墨", "花括号"):
         assert must in text, "人格稿缺: " + must
 
@@ -1032,7 +1032,8 @@ def test_speak_rejects_the_line_she_just_said(tmp_path):
 def test_speak_sends_a_reflection_before_answering():
     """回答前要先过一遍「这句是不是我该说的」。"""
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
-    assert "这是不是我自己该说的" in src
+    assert "我这么答像我自己么" in src
+    assert "外面塞给我的" in src
     assert "这句你刚说过" in src
 
 
