@@ -1802,6 +1802,14 @@ class Companion:
                        + ("，该写成「" + _hits[0]["good"] + "」" if _hits[0]["good"] else "")
                        + "。重说一遍。）")
                 continue
+            elif _v == "warn":
+                # 判断类不拦，但**得让她看见**——原来只进日志，她下次照犯，
+                # 等于白记（2026-12-05 补）。命中的旧错在她回答前递一句就够。
+                said = "；".join("「" + h["bad"] + "」" for h in _hits[:2])
+                log("负记忆", "提醒：" + said)
+                cur = (user + "\n\n" + "（先看一眼：你以前在这儿摔过——" + said
+                       + "，照搬过就换个说法重说一遍。）")
+                continue
             # 话里写了花括号 → 替她去灵枢翻，翻到再让她把话说完（只翻一轮，防打转）
             if LOOKUP.search(cand) and conv:
                 cand = await self.lookup_and_continue(system, cur, cand, conv, cap, long)

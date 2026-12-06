@@ -1039,3 +1039,35 @@ def test_owner_reference_in_group_is_not_a_reject():
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     assert "提主人不算隐私" in src
     assert "提到主人，放行" in src
+
+
+def test_judge_negative_is_shown_before_answering(tmp_path):
+    """判断类负记忆不拦，但回答前要递给她看一眼——只进日志等于白记。"""
+    import lessons
+    lessons.set_root(q.LIB_ROOT)
+    cg = q.Memory(str(tmp_path / "lib")).cg()
+    lessons.record_negative(cg, "手别缩", "", kind=lessons.KIND_JUDGE,
+                            why="测试", scope="group")
+
+    class L:
+        def __init__(self):
+            self.seen = []
+
+        def chat(self, system, user, effort=None, max_tokens=400):
+            self.seen.append(user)
+            return "手别缩"
+
+    c = object.__new__(q.Companion)
+    c.llm = L()
+    c.stats = {}
+    c.mem = q.Memory(str(tmp_path / "lib"))
+    c.history = q.History(tmp_path / "h.json")
+
+    async def rev(text, allow_owner_refs=False, nl_ok=False):
+        return True, ""
+
+    c.review_output = rev
+    asyncio.run(c.speak("sys", "user", conv="group:1"))
+    assert len(c.llm.seen) >= 2, "踩到判断类负记忆没有重说"
+    assert "你以前在这儿摔过" in c.llm.seen[1]
+    assert "手别缩" in c.llm.seen[1]
