@@ -1629,6 +1629,14 @@ class Companion:
             limit=LONG_MAX_CHARS if long else REPLY_MAX_CHARS)
         user = fmt_msgs([{"qq": qq, "nick": nick, "text": text}]) + \
             "\n\n他在跟你私聊。"
+        # 时间得给她（2026-12-05）：私聊全天通，可她没有钟，半夜问她睡没睡会说「没睡」。
+        # 睡着的点要挑明，她才有个"被叫起来"的样子，而不是白天口吻。
+        _now = time.localtime()
+        _hh = _now.tm_hour
+        if is_awake():
+            user += chr(10) + "（现在是 " + str(_hh) + " 点，我还醒着。）"
+        else:
+            user += (chr(10) + "（现在是 " + str(_hh) + " 点，本来睡着了，是他把我叫起来的。）")
         # 私聊只有他，允许提他
         reply = await self.speak(system, user, allow_owner_refs=True, long=long,
                                  conv=conv)
