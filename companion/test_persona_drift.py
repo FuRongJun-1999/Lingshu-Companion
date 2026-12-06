@@ -966,3 +966,67 @@ def test_receipt_signature_detects_tampering():
     p["x"] = 2
     assert lessons._verify(env) is False
     assert lessons._verify({"payload": p}) is False       # 没签名
+
+
+def test_same_voice_ignores_punctuation():
+    """同一句换个标点还是同一句，要能认出来。"""
+    assert q.same_voice("猫哪会写稿", "猫哪会写稿。")
+    assert q.same_voice("手别停，就这个力道", "手别停就这个力道")
+    assert not q.same_voice("猫哪会写稿", "尾巴先说一声再摸")
+    assert not q.same_voice("猫哪会写稿", "猫哪会写稿啊")
+
+
+def test_history_dedupes_repeats_two_ways(tmp_path):
+    """整对重复只留一条；只有回复撞车时点明「（同上）」。"""
+    h = q.History(tmp_path / "h.json")
+    h.add("c", "在吗", "在")
+    h.add("c", "在吗", "在")
+    h.add("c", "你是猫吗", "猫哪会写稿")
+    h.add("c", "猫会写稿吗", "猫哪会写稿")
+    text = h.render("c")
+    assert text.count("他: 在吗") == 1
+    assert "（同上）" in text
+    assert text.count("猫哪会写稿") == 1
+
+
+def test_digest_block_says_it_is_not_her_own_words(tmp_path):
+    """摘要里是群里发生的事，得挑明不是她自己的话，否则照着学。"""
+    h = q.History(tmp_path / "h.json")
+    h.add("c", "a", "b")
+    h.commit_digest("c", "鱼仔说顺着摸毛才舒服")
+    assert "不是你自己的话" in h.render("c")
+
+
+def test_speak_rejects_the_line_she_just_said(tmp_path):
+    """刚说过的那句再说一遍，得打回换一个说法。"""
+    class L:
+        def __init__(self):
+            self.calls = 0
+
+        def chat(self, system, user, effort=None, max_tokens=400):
+            self.calls += 1
+            return "猫哪会写稿" if self.calls == 1 else "尾巴先说一声再摸"
+
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    c = object.__new__(q.Companion)
+    c.llm = L()
+    c.stats = {}
+    c.mem = q.Memory(str(lib))
+    c.history = q.History(tmp_path / "h.json")
+    c.history.add("group:1", "你是猫吗", "猫哪会写稿")
+
+    async def rev(text, allow_owner_refs=False, nl_ok=False):
+        return True, ""
+
+    c.review_output = rev
+    got = asyncio.run(c.speak("sys", "user", conv="group:1"))
+    assert got == "尾巴先说一声再摸"
+    assert c.llm.calls == 2
+
+
+def test_speak_sends_a_reflection_before_answering():
+    """回答前要先过一遍「这句是不是我该说的」。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "这是不是我自己该说的" in src
+    assert "这句你刚说过" in src

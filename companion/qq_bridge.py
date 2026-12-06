@@ -755,15 +755,22 @@ class History:
         if dg:
             # 摘要按时间往后追加，最新的在尾部。截断必须留尾——
             # 留头会把刚压进去的新事丢光（surfcore issue #118 同款信息损失）
-            parts.append("## 更早聊过的（已压缩）\n"
+            parts.append("## 更早聊过的（已压缩；这里是群里发生过的事，不是你自己的话）\n"
                          + (dg if len(dg) <= DIGEST_MAX_CHARS
                             else "…" + dg[-DIGEST_MAX_CHARS:]))
         rounds = rec.get("rounds") or []
         if rounds:
             lines = []
+            last_u = last_r = None
             for u, r in rounds:
-                lines.append("他: " + str(u)[:300])
-                lines.append("你: " + str(r)[:300])
+                u, r = str(u)[:300], str(r)[:300]
+                if u == last_u and r == last_r:
+                    continue                 # 整对重复：只留一条
+                if r == last_r:
+                    r = "（同上）"            # 只回复撞车：点明「你刚说过这句」
+                lines.append("他: " + u)
+                lines.append("你: " + r)
+                last_u, last_r = u, r
             parts.append("## 最近的对话\n" + "\n".join(lines))
         return "\n\n".join(parts)
 
@@ -882,6 +889,14 @@ def _scrape_json_field(text: str) -> str:
             if items:
                 return "；".join(_unescape(x) for x in items)
     return ""
+
+
+_PUNCT = re.compile(r"[，。！？、；：,.!?;:~～\s…—─]")
+
+
+def same_voice(a: str, b: str) -> bool:
+    """两句去掉标点和空白后一样，就算撞车。"""
+    return bool(a) and bool(b) and _PUNCT.sub("", a) == _PUNCT.sub("", b)
 
 
 def unwrap_json_reply(text: str) -> str:
@@ -1719,6 +1734,13 @@ class Companion:
         log("回忆", "翻了 " + str(len(got)) + " 段")
         return out or said
 
+    async def recent_voices(self, conv: str, n: int = 3) -> list:
+        """本会话她最近说过的话，用来判撞车。"""
+        if not conv:
+            return []
+        rounds = (self.history.conv(conv).get("rounds") or [])[-n:]
+        return [str(r) for _u, r in rounds]
+
     async def speak(self, system: str, user: str, rounds: int = 3,
                     allow_owner_refs: bool = False, long: bool = False,
                     conv: str = ""):
@@ -1728,7 +1750,13 @@ class Companion:
         日常仍是 REPLY_MAX_CHARS 且一句话收尾（结尾标点由 finalize 去掉）。
         """
         cap = LONG_MAX_CHARS if long else REPLY_MAX_CHARS
-        cur = user
+        # 回答之前先让她自己过一遍：这句是不是她该说的。
+        # 起因（2026-12-05）：群里轮番摸头，她把群友的「顺毛」「喵」当成自己的往下学，
+        # 一句话都没有经过判断，越演越短、还整句重发。
+        cur = (user + chr(10) + chr(10)
+               + "回之前先在心里过一遍：这是不是我自己该说的？是照着别人"
+               + "（群友的话、摘要里的话）往下学，还是我自己的判断？过完只回那一句，"
+               + "别把想的过程写出来。")
         for rnd in range(1, rounds + 1):
             raw = self.llm.chat(system, cur).strip()
             if raw.startswith("__ERR__"):
@@ -1760,6 +1788,13 @@ class Companion:
             if LOOKUP.search(cand) and conv:
                 cand = await self.lookup_and_continue(system, cur, cand, conv, cap, long)
             ok, reason = await self.review_output(cand, allow_owner_refs, nl_ok=long)
+            if ok:
+                # 撞车：和最近三句里的一句去掉标点后一模一样，就不算新回
+                for old in await self.recent_voices(conv):
+                    if same_voice(cand, old):
+                        ok, reason = False, "这句你刚说过"
+                        log("打回", "撞车：" + cand[:24])
+                        break
             if ok:
                 return cand
             log("打回", "第 " + str(rnd) + " 次：" + reason[:90])
