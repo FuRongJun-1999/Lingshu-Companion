@@ -105,9 +105,14 @@ SYSTEM_MAX_CHARS = 12000    # 系统提示总上限
 
 PROVIDER = {
     "base_url": "https://platform.yeta.ai/v1",
-    "model": "deepseek-v4.1-flash-uncensored",
+    # 官方标准版（2026-12-05 换）。原先是 v4.1-flash-uncensored，实测它对
+    # 「能不能」的许可先验太松：同 system 同问，uncensored 3/3 应下「过来亲亲」，
+    # 标准版 3/3 划界；且会把「只准摸头摸手」读成「摸头之外也行」。
+    "model": "deepseek-v4.1-flash",
     "key_ref": "AI_API_KEY",
 }
+#: config 的 llm.model 可覆盖，免得换模型还要改代码。
+PROVIDER["model"] = str((_CFG.get("llm") or {}).get("model") or PROVIDER["model"])
 
 #: 思考档：none / low / medium / high。低档够用，且不至于把正文挤空。
 LLM_EFFORT = str((_CFG.get("llm") or {}).get("reasoningEffort") or "low").strip().lower()

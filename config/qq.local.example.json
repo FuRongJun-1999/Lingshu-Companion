@@ -15,7 +15,8 @@
   ],
   "selfQQ": "",
   "llm": {
-    "reasoningEffort": "high"
+    "reasoningEffort": "high",
+    "model": "deepseek-v4.1-flash"
   },
   "body": {
     "enabled": true,
