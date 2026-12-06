@@ -975,6 +975,8 @@ def test_same_voice_ignores_punctuation():
     assert not q.same_voice("猫哪会写稿", "尾巴先说一声再摸")
     # 开头一样就是同一句在原地打转，尾巴换过也算撞车
     assert q.same_voice("手伸过来啊，光喊我够不着", "手伸过来啊，光喊我撒给谁看")
+    # 差一个虚词也算同一骨架（实况 18:34：手伸过来啊，光说朋友，我撒给谁看）
+    assert q.same_voice("手伸过来，撒完别急着撤", "手伸过来啊，光说朋友，我撒给谁看")
     assert not q.same_voice("手别缩", "肚皮不随便露")
 
 

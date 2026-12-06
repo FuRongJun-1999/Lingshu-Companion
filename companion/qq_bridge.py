@@ -896,8 +896,9 @@ _PUNCT = re.compile(r"[，。！？、；：,.!?;:~～\s…—─]")
 
 #: 撞车判据的开头长度：去掉标点后前几个字一样就算同一句。
 #: 实测（2026-12-05）她连着发「手伸过来啊，光喊我够不着」和「…光喊我撒给谁看」，
-#: 整体不相等、开头一模一样，只比全等会全漏。
-VOICE_SAME_HEAD = 5
+#: 整体不相等、开头一模一样，只比全等会全漏。5 字还漏「手伸过来，撒完别急着撤」
+#: 对「手伸过来啊，光说朋友」，差一个虚词就抓不住，所以收到 4 字。
+VOICE_SAME_HEAD = 4
 
 
 def same_voice(a: str, b: str) -> bool:
@@ -911,7 +912,9 @@ def same_voice(a: str, b: str) -> bool:
         return False
     if x == y:
         return True
-    return x[:VOICE_SAME_HEAD] == y[:VOICE_SAME_HEAD] and len(x) >= VOICE_SAME_HEAD
+    if len(x) < VOICE_SAME_HEAD or len(y) < VOICE_SAME_HEAD:
+        return False
+    return x[:VOICE_SAME_HEAD] == y[:VOICE_SAME_HEAD]
 
 
 def unwrap_json_reply(text: str) -> str:
