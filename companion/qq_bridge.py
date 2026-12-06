@@ -1233,14 +1233,25 @@ def finalize_reply(text: str) -> str:
     return t
 
 
+def msg_stamp(ts) -> str:
+    """OneBot 每条消息都带 time。打成 [月-日 时:分]，给她看每条是什么时候说的。"""
+    try:
+        return time.strftime("%m-%d %H:%M", time.localtime(float(ts)))
+    except Exception:
+        return ""
+
+
 def fmt_msgs(msgs) -> str:
-    """消息原文，总量封顶 MSG_TOTAL_CHARS；超了从最早的丢。"""
+    """消息原文，总量封顶 MSG_TOTAL_CHARS；超了从最早的丢。每行带时间与来源 QQ。"""
     if not msgs:
         return ""
     rows = []
     for m in msgs:
-        who = m.get("nick") or m.get("qq") or "?"
-        rows.append(who + ": " + str(m.get("text", "")))
+        who = m.get("nick") or "?"
+        qq = str(m.get("qq") or "")
+        st = msg_stamp(m.get("ts"))
+        head = ("[" + st + "] " if st else "") + who + ("(" + qq + ")" if qq else "") + ": "
+        rows.append(head + str(m.get("text", "")))
     kept = []
     used = 0
     for row in reversed(rows):          # 从最新往前拿，保证近的不丢
@@ -1485,7 +1496,8 @@ class Companion:
                 txt = msg_text(ev.get("message"))
                 at = is_at_me(ev.get("message"), txt)
                 await self.note_privacy(qq, nick, txt, at, g)
-                entry = {"qq": qq, "nick": nick, "text": txt, "at_me": at}
+                entry = {"qq": qq, "nick": nick, "text": txt, "at_me": at,
+                         "ts": ev.get("time") or time.time()}
                 self.daylog.append({"ts": time.time(), "g": g, **entry})
 
                 # 睡着时不回复，只记账（醒来后夜间整理会用）
@@ -1627,7 +1639,8 @@ class Companion:
                                 audience="private" if conv.startswith("private:") else "group"),
                         hist] if p),
             limit=LONG_MAX_CHARS if long else REPLY_MAX_CHARS)
-        user = fmt_msgs([{"qq": qq, "nick": nick, "text": text}]) + \
+        user = fmt_msgs([{"qq": qq, "nick": nick, "text": text,
+                          "ts": ev.get("time") or time.time()}]) + \
             "\n\n他在跟你私聊。"
         # 时间得给她（2026-12-05）：私聊全天通，可她没有钟，半夜问她睡没睡会说「没睡」。
         # 睡着的点要挑明，她才有个"被叫起来"的样子，而不是白天口吻。
