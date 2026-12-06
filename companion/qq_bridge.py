@@ -2279,8 +2279,15 @@ class Companion:
             rows.append("- " + slot + "：" + str(u["value"])[:200])
         if not rows:
             return ""
-        return ("## 我现在的样子\n"
-                "这是我自己整理出来的，不是我本该如此：\n" + "\n".join(rows))
+        # 来源得写明（2026-12-05）：这些档位全是夜间从**私聊**整理出来的，
+        # 原先块头只说「我自己整理的」，她就把私聊里的亲昵当成群里也能有。
+        if audience == "private":
+            head = ("## 我现在的样子\n这是我自己整理出来的，不是我本该如此。\n"
+                    "下面是私聊里的，私密记录只在私聊算数。\n")
+        else:
+            head = ("## 我现在的样子\n这是我自己整理出来的，不是我本该如此。\n"
+                    "这些是私聊里攒的；群里只有摸头摸手那档算，私密记录是私聊的事。\n")
+        return head + "\n".join(rows)
 
     async def reflect_daily(self, force: bool = False) -> dict:
         """每日自我整理：从当天真实对话里整理我自己的喜好、想做的事、
