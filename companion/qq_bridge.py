@@ -1469,9 +1469,8 @@ class Companion:
                 if qq != OWNER_QQ:
                     self.stats["drop_private"] += 1
                     return
-                if not is_awake():
-                    self.stats["asleep_skip"] = self.stats.get("asleep_skip", 0) + 1
-                    return
+                # 私聊不看作息（2026-12-05 使用者定）：半夜他也会来找她，得接。
+                # 群里仍按作息，睡着只记账；只有私聊这条是全天通的。
                 await self.handle_private(ev, qq, nick)
                 return
 
@@ -2547,7 +2546,7 @@ async def main():
         + " 条整理 · 主动<=" + str(PROACTIVE_PER_MIN) + "/分")
     log("群白名单", ("只处理 " + "、".join(sorted(c.group_allow)))
         if c.group_allow else "未限制（全部群）")
-    log("作息", "醒 " + str(AWAKE_HOUR_START) + ":00 – " + str(AWAKE_HOUR_END)
+    log("作息", "私聊全天通 · 群醒 " + str(AWAKE_HOUR_START) + ":00 – " + str(AWAKE_HOUR_END)
         + ":00；睡眠期每 " + str(SLEEP_CONSOLIDATE_MIN) + " 分钟整理记忆"
         + "；当前 " + ("醒着" if is_awake() else "睡着"))
     asyncio.create_task(heartbeat(c))
