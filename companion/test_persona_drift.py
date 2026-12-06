@@ -621,7 +621,7 @@ def test_group_digest_asks_for_enough_tokens():
     """五字段 JSON 要 summary+speakers+reply+friend+blacklist，400 token 装不下会截断。"""
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     i = src.index("五个字段")
-    assert "max_tokens=900" in src[i:i + 400]
+    assert "max_tokens=8000" in src[i:i + 400]
 
 def test_long_text_is_triggered_only_by_asking_for_writing():
     assert q.wants_long("写个故事") and q.wants_long("继续写") and q.wants_long("来一段")

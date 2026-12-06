@@ -1755,8 +1755,9 @@ class Companion:
         hint = (chr(10) + chr(10) + "你刚才话里提到的，翻出来的是这些：" + chr(10)
                 + chr(10).join(got) + chr(10)
                 + "照着这个把话说完，花括号和它里面的字都别留着。")
+        # 预算跟生成时一致（2026-12-05 使用者定 8000）：这段是在生成中途接话，缩预算会把它掐断
         raw = self.llm.chat(system, user + chr(10) + chr(10) + "你刚才说的是：" + said + hint,
-                            max_tokens=1500 if long else 400).strip()
+                            max_tokens=8000).strip()
         if raw.startswith("__ERR__"):
             return said
         out = unwrap_json_reply(finalize_reply(raw[:cap * 3]))
@@ -1894,7 +1895,7 @@ class Companion:
                   "不加前缀，也不用说「探隐私」这三个字。")
         try:
             got = self.llm.chat(build_system(self.soul, "", REPLY_MAX_CHARS), prompt,
-                               max_tokens=200)
+                               max_tokens=8000)
         except Exception as e:
             log("隐私", "评价没生成 " + type(e).__name__)
             return ""
@@ -1986,8 +1987,8 @@ class Companion:
                 "blacklist 只在明确冒犯/骚扰时才填。都以你自己的判断为准。")
 
         # 这轮要出 summary + speakers + reply + friend + blacklist 五个字段，
-        # 默认 400 token 装不下，JSON 会在中途断掉 → 解析失败（实测 10-24、10-28 三连败）。
-        raw = self.llm.chat(system, user, max_tokens=900)
+        # 400 token 装不下，JSON 会在中途断掉 → 解析失败（实测 10-24、10-28 三连败）。
+        raw = self.llm.chat(system, user, max_tokens=8000)
         if raw.startswith("__ERR__"):
             self.stats["errors"] += 1
             log("LLM失败", raw[:160])
@@ -2317,7 +2318,7 @@ class Companion:
             return {"ok": False, "reason": "今天私聊没有可整理的内容"}
         body = "## 今天和主人私聊" + chr(10) + chr(10).join(lines)
 
-        raw = self.llm.chat(self.soul.text(), REFLECT_PROMPT + body, max_tokens=1500)
+        raw = self.llm.chat(self.soul.text(), REFLECT_PROMPT + body, max_tokens=8000)
         if raw.startswith("__ERR__"):
             log("反思", "模型失败 " + raw[:100])
             return {"ok": False, "reason": "模型失败"}
