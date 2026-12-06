@@ -122,9 +122,9 @@ FLUSH_SECONDS = 90         # 或 90 秒没满 10 条也整理（先到先触发�
 GROUP_CTX_RECENT = 4
 PRIVATE_CTX_RECENT = 20
 PROACTIVE_PER_MIN = 3
-REPLY_MAX_CHARS = 30
-#: 创作档上限。她喜欢写东西，日常 30 字根本装不下——但平时也不该放开发长文，
-#: 所以按**对方是不是在要文字**来切档，默认还是日常。
+REPLY_MAX_CHARS = 400
+#: 这只是**天花板**，不是标准长度（2026-12-05 使用者定）：给到 400 字、8000 token，
+#: 但平常聊天仍要说短话，让她自己习惯压着说，别把额度当目标。
 LONG_MAX_CHARS = 1000
 #: 触发创作档的说法（只在私聊认，群里没人会点她写故事）
 LONG_TRIGGERS = ("写一段", "写一篇", "写个", "写点", "写长", "继续写", "接着写", "续写",
@@ -836,7 +836,7 @@ class LLM:
         return self._client
 
     def chat(self, system: str, user: str, effort: str | None = None,
-             max_tokens: int = 400) -> str:
+             max_tokens: int = 8000) -> str:   # 8000 是给思考+正文的总预算（2026-12-05 使用者定）
         body = {
             "model": PROVIDER["model"],
             "messages": [
@@ -1035,9 +1035,10 @@ def build_system(soul: Soul, extra: str = "", limit: int = REPLY_MAX_CHARS) -> s
                      "写到把事说完为止，别为凑字数水。不加前缀、不解释、不用列表、"
                      "不写「作为AI」，标题和作者名都不要。")
     else:
-        parts.append("## 输出要求\n只说你要说的话，不超过 "
+        parts.append("## 输出要求\n只说你要说的话，上限 "
                      + str(limit) +
-                     " 字。不加前缀、不解释、不用列表、不写「作为AI」。")
+                     " 字——这是天花板不是目标，平常一两句短话就够，别铺满。"
+                     "不加前缀、不解释、不用列表、不写「作为AI」。")
     text = "\n\n".join(p for p in parts if p)
     # 总量封顶：超了先砍记忆，再砍规范，人格永远不砍
     if len(text) > SYSTEM_MAX_CHARS:

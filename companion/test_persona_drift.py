@@ -626,7 +626,7 @@ def test_group_digest_asks_for_enough_tokens():
 def test_long_text_is_triggered_only_by_asking_for_writing():
     assert q.wants_long("写个故事") and q.wants_long("继续写") and q.wants_long("来一段")
     assert not q.wants_long("晚安") and not q.wants_long("我想吃布丁")
-    assert q.LONG_MAX_CHARS >= 800 > q.REPLY_MAX_CHARS
+    assert q.LONG_MAX_CHARS >= 800
 
 
 def test_long_tier_changes_the_output_requirement():
@@ -635,7 +635,8 @@ def test_long_tier_changes_the_output_requirement():
     long_sys = q.build_system(soul, "", limit=q.LONG_MAX_CHARS)
     short_sys = q.build_system(soul, "")
     assert "放得开" in long_sys and "可以分段" in long_sys
-    assert "不超过 30 字" in short_sys
+    # 400 是天花板不是目标，提示里得写清「平常短话」而不是让它铺满
+    assert "上限 400 字" in short_sys and "天花板不是目标" in short_sys
 
 
 def test_review_lets_newlines_through_only_in_long_mode():
