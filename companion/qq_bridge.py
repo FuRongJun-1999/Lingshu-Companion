@@ -2101,9 +2101,20 @@ class Companion:
         """夜间整理群友发言：印象 / 约定 / 话题；不从入站消息推断自身偏好。"""
         now = time.time()
         since = self.last_consolidate or (now - SLEEP_CONSOLIDATE_MIN * 60)
-        batch = [m for m in self.daylog if m.get("ts", 0) > since]
+        raw_batch = [m for m in self.daylog if m.get("ts", 0) > since]
+        # 只认信任够的人（2026-12-05 使用者裁定）：不熟的人说的话不算记忆，
+        # 否则群里谁都能往她的档位里灌一笔。friend 及以上才进材料，@ 过我的也留一条。
+        batch = []
+        for m in raw_batch:
+            try:
+                st = (self.trust.get(str(m.get("qq"))) or {}).get("state")
+            except Exception:
+                st = None
+            if st == "friend" or m.get("at_me"):
+                batch.append(m)
         self.last_consolidate = now
         if len(batch) < 5:
+            log("夜间整理", "信任够的只说 " + str(len(batch)) + " 条，不够 5 条不整理")
             return
 
         convo = "\n".join(

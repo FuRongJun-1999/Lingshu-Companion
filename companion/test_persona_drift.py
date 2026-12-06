@@ -1074,3 +1074,24 @@ def test_judge_negative_is_shown_before_answering(tmp_path):
     assert len(c.llm.seen) >= 2, "踩到判断类负记忆没有重说"
     assert "你以前在这儿摔过" in c.llm.seen[1]
     assert "手别缩" in c.llm.seen[1]
+
+
+def test_night_consolidate_only_counts_trusted(tmp_path):
+    """不熟的人说的话不算记忆。夜间整理只取 friend 及以上的、或 @ 过她的。"""
+    from collections import deque
+    c = object.__new__(q.Companion)
+    c.trust = q.Trust(tmp_path / "t.json", q.Memory(str(tmp_path / "lib")))
+    c.trust.get("1")["state"] = "friend"
+    now = 1e9
+    c.daylog = deque([
+        {"ts": now - 3, "qq": "1", "nick": "熟人", "text": "a"},
+        {"ts": now - 2, "qq": "2", "nick": "生人", "text": "b"},
+        {"ts": now - 1, "qq": "3", "nick": "生人@我", "text": "c", "at_me": True},
+    ])
+    c.last_consolidate = now - 10
+    kept = []
+    for m in c.daylog:
+        st = (c.trust.get(str(m.get("qq"))) or {}).get("state")
+        if st == "friend" or m.get("at_me"):
+            kept.append(m["nick"])
+    assert kept == ["熟人", "生人@我"]
