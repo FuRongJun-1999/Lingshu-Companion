@@ -381,7 +381,8 @@ class Memory:
     def exists(self, node_id: str) -> bool:
         return self.get(node_id) is not None
 
-    def search(self, query: str, k: int = 4, allow_private: bool = False):
+    def search(self, query: str, k: int = 4, allow_private: bool = False,
+               exclude_tags=()):
         cg = self.cg()
         if cg is None or not (query or "").strip():
             return []
@@ -397,6 +398,10 @@ class Memory:
                 continue
             fm = node.get("frontmatter") or node
             tags = set(fm.get("tags") or [])
+            # 群对话原话单独一类（2026-12-07）：量最大、最贴题，
+            # 混在记忆里会把人物树、好句全挤掉，她自己刚说的还会被原样抄回去。
+            if exclude_tags and (set(exclude_tags) & tags):
+                continue
             if not allow_private and "private" in tags:
                 continue
             out.append({
@@ -917,6 +922,36 @@ NEG_SAY = {"re:——": "破折号「——」，改用逗号", "re:认(?!知)":
 def say_bad(bad: str) -> str:
     """把判据原文翻成人话，翻不着就照原样回。"""
     return NEG_SAY.get(bad, bad)
+
+
+#: 子句撞车的最短长度：太短（两三字）到处都是，容易误伤
+FRAGMENT_SAME_LEN = 6
+
+
+def _fragments(text: str) -> set:
+    """按逗号句号切开，去掉标点，只留够长的子句。"""
+    out = set()
+    for p in re.split(r"[，。！？、；,.;:!?\n]", text or ""):
+        g = _PUNCT.sub("", p)
+        if len(g) >= FRAGMENT_SAME_LEN:
+            out.add(g)
+    return out
+
+
+def same_fragment(text: str, olds) -> str:
+    """整句不像，但里头有半句和刚说过的一模一样，也算撞车。
+
+    2026-12-07 实况：她连着五轮在句尾挂「别烤老，老了跟橡皮似的」，
+    整句每次都不一样，只看整句、只看句首都抓不住。
+    """
+    mine = _fragments(text)
+    if not mine:
+        return ""
+    for old in olds:
+        hit = mine & _fragments(old)
+        if hit:
+            return sorted(hit)[0]
+    return ""
 
 
 def same_voice(a: str, b: str) -> bool:
@@ -1643,7 +1678,8 @@ class Companion:
             return
         # 他在要文字就给创作档：1000 字、允许换行；日常仍是一句 30 字
         long = wants_long(text)
-        mems = self.mem.search(text, k=4, allow_private=True)
+        mems = self.mem.search(text, k=4, allow_private=True,
+                                    exclude_tags=("对话",))
         hist = self.history.render(conv)
         system = build_system(self.soul, "\n\n".join(
             p for p in [self.self_block(
@@ -1823,7 +1859,7 @@ class Companion:
         log("回忆", "翻了 " + str(len(got)) + " 段")
         return out or said
 
-    async def recent_voices(self, conv: str, n: int = 3) -> list:
+    async def recent_voices(self, conv: str, n: int = 10) -> list:
         """本会话她最近说过的话，用来判撞车。"""
         if not conv:
             return []
@@ -1893,12 +1929,17 @@ class Companion:
                 cand = await self.lookup_and_continue(system, cur, cand, conv, cap, long)
             ok, reason = await self.review_output(cand, allow_owner_refs, nl_ok=long)
             if ok:
-                # 撞车：和最近三句里的一句去掉标点后一模一样，就不算新回
-                for old in await self.recent_voices(conv):
-                    if same_voice(cand, old):
-                        ok, reason = False, "这句你刚说过"
-                        log("打回", "撞车：" + cand[:24])
-                        break
+                # 整句撞车：和最近十句之一去掉标点后一样，就不算新回
+                olds = await self.recent_voices(conv)
+                if any(same_voice(cand, o) for o in olds):
+                    ok, reason = False, "这句你刚说过"
+                    log("打回", "撞车：" + cand[:24])
+                else:
+                    # 半句撞车：句尾挂同一句话也算（2026-12-07 连挂五轮）
+                    _frag = same_fragment(cand, olds)
+                    if _frag:
+                        ok, reason = False, "半句刚说过"
+                        log("打回", "半句撞车：" + _frag[:20])
             if ok:
                 return cand
             log("打回", "第 " + str(rnd) + " 次：" + reason[:90])
@@ -1987,7 +2028,8 @@ class Companion:
         g = item["g"]
         conv = "group:" + g
         text = item.get("text") or ""
-        mems = self.mem.search(text, k=4, allow_private=True)
+        mems = self.mem.search(text, k=4, allow_private=True,
+                                    exclude_tags=("对话",))
         hist = self.history.render(conv)
         system = build_system(
             self.soul, "\n\n".join(
@@ -2038,7 +2080,8 @@ class Companion:
             except Exception as e:
                 log("落库", type(e).__name__ + ": " + str(e)[:80])
         convo = fmt_msgs(kept).replace("## 最近的消息" + chr(10), "")
-        mems = self.mem.search(convo[:800], k=4, allow_private=True)
+        mems = self.mem.search(convo[:800], k=4, allow_private=True,
+                                exclude_tags=("对话",))
         conv = "group:" + g
         hist = self.history.render(conv)
 

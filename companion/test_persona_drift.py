@@ -1144,3 +1144,11 @@ def test_proactive_reply_also_checks_negatives():
     seg = src[max(0, i - 1200):i]
     assert "lessons.check(self.mem.cg(), cand" in seg
     assert "apply_rewrite" in seg
+
+
+def test_same_fragment_catches_a_repeated_tail():
+    """整句不一样，但句尾挂着同一截，也算撞车（实况连挂五轮「别烤老」）。"""
+    assert q.same_fragment("抓吧，挑肥的抓。别烤老，老了跟橡皮似的", ["鱼烤着吃也行，别烤老，老了跟橡皮似的"])
+    assert not q.same_fragment("翻面，火候盯着点", ["鱼烤着吃也行，别烤老，老了跟橡皮似的"])
+    # 太短的子句不算，免得两句都有「行吧」就判撞
+    assert not q.same_fragment("行吧", ["行吧，你说的算"])
