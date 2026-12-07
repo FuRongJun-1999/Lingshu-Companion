@@ -2012,6 +2012,23 @@ class Companion:
         rounds = (self.history.conv(conv).get("rounds") or [])[-n:]
         return [str(r) for _u, r in rounds]
 
+    async def dup_reason(self, cand: str, conv: str) -> str:
+        """撞车：整句一样、半句一样、或者换个词把同一句又说一遍。"""
+        if not cand or not conv:
+            return ""
+        olds = await self.recent_voices(conv)
+        if not olds:
+            return ""
+        if any(same_voice(cand, o) for o in olds):
+            return "这句你刚说过"
+        frag = same_fragment(cand, olds)
+        if frag:
+            return "半句刚说过：" + frag[:16]
+        if same_topic(cand, olds):
+            return "同一个意思绕回来了"
+        return ""
+
+
     async def speak(self, system: str, user: str, rounds: int = 3,
                     allow_owner_refs: bool = False, long: bool = False,
                     conv: str = ""):
@@ -2088,23 +2105,11 @@ class Companion:
                 cand = await self.lookup_and_continue(system, cur, cand, conv, cap, long)
             ok, reason = await self.review_output(cand, allow_owner_refs, nl_ok=long)
             if ok:
-                # 整句撞车：和最近十句之一去掉标点后一样，就不算新回
-                olds = await self.recent_voices(conv)
-                if any(same_voice(cand, o) for o in olds):
-                    ok, reason = False, "这句你刚说过"
-                    log("打回", "撞车：" + cand[:24])
-                else:
-                    # 半句撞车：句尾挂同一句话也算（2026-12-07 连挂五轮）
-                    _frag = same_fragment(cand, olds)
-                    if _frag:
-                        ok, reason = False, "半句刚说过"
-                        log("打回", "半句撞车：" + _frag[:20])
-                    elif same_topic(cand, olds):
-                        ok, reason = False, "同一个意思绕回来了"
-                        log("打回", "主题撞车：" + cand[:20])
-                if not ok and getattr(self, "mood", None):
-                    self.mood.bump("self", amount=0.15)
-            if ok:
+                _dup = await self.dup_reason(cand, conv)
+                if _dup:
+                    log("打回", "撞车：" + _dup[:24])
+                    cur = (user + "\n\n（这有点像：" + _dup + "，换个说法重说，别把判据念出来。）")
+                    continue
                 return cand
             log("打回", "第 " + str(rnd) + " 次：" + reason[:90])
             cur = (user + "\n\n（上一版被打回：" + reason[:120]
@@ -2366,6 +2371,12 @@ class Companion:
                 cand = fixed
         elif _v in ("block", "warn") and _hits:
             ok, reason = False, "「" + say_bad(_hits[0]["bad"]) + "」"
+        # 主动接话也判撞车（2026-12-07）：群里绝大多数话是主动说的，
+        # 判重只写在 speak 里等于全程不判，87% 相似的两条照样都发出去。
+        if cand:
+            _dup = await self.dup_reason(cand, conv)
+            if _dup:
+                ok, reason = False, "撞车：" + _dup
         if not ok:
             log("打回", "批次：" + str(reason)[:90])
             cand = await self.speak(system, user + "\n\n（上一版被打回：" + str(reason)[:120] + "）", rounds=2, conv=conv)

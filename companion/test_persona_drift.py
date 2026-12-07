@@ -1220,3 +1220,21 @@ def test_same_topic_catches_a_reworded_repeat():
     assert q.same_topic(a, [b])
     assert not q.same_topic("看库多大，几千条几十秒", [b])
     assert not q.same_topic("行吧", [b]), "太短的句子别误判"
+
+
+def test_proactive_path_checks_duplicates_too():
+    """主动接话是群里的大多数，撞车判重必须也过这条路（87% 相似两条曾都发出去）。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    i = src.index('log("打回", "批次：')
+    seg = src[max(0, i - 700):i]
+    assert "dup_reason(cand, conv)" in seg
+
+
+def test_dup_reason_has_three_layers(tmp_path):
+    c = object.__new__(q.Companion)
+    c.history = q.History(tmp_path / "h.json")
+    conv = "group:1"
+    c.history.add(conv, "空调那事没准", "空调那事翻来覆去也没个准。说清了就停")
+    import asyncio
+    assert asyncio.run(c.dup_reason("空调那事翻来覆去也没个准。说清了就停", conv))
+    assert asyncio.run(c.dup_reason("索引先重建，不然白搭", conv)) == ""
