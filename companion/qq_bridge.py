@@ -119,7 +119,7 @@ LLM_EFFORT = str((_CFG.get("llm") or {}).get("reasoningEffort") or "low").strip(
 
 GROUP_WINDOW = 10          # 满 10 条整理一次
 PENDING_WINDOW = 900        # 对外偏差给的改正时间（秒），过了没改才沉到信任
-FLUSH_SECONDS = 90         # 或 90 秒没满 10 条也整理（先到先触发）
+EVENT_TTL = 86400           # 人格事件挂一天，追不动才放
 GROUP_CTX_RECENT = 4
 PRIVATE_CTX_RECENT = 20
 PROACTIVE_PER_MIN = 3
@@ -1395,7 +1395,8 @@ class OneBot:
         self.on_speak = on_speak
         self.ws = None
         self.echo = 0
-        self.pending = {}
+        self.events = {}          # 未解除的人格事件：id -> {qq, nick, what, ts, tries}
+        self.last_said = {}       # qq -> 他最近一句话，供事件判定用
 
     def _after_send(self, text: str, kind: str):
         """把发出的回复交给桌面形象；阻塞操作丢线程，别卡住 OneBot 循环。"""
@@ -1597,11 +1598,8 @@ class Companion:
                 self.stats["drop_self"] = self.stats.get("drop_self", 0) + 1
                 return
 
-            # 他改口了就不沉信任（2026-12-07）：给了改正时间，改了就销账
-            if getattr(self, "pending", None) and qq in self.pending:
-                if re.search(r"不是|不对|改成|应该说|认了|收回|说错", msg_text(ev.get("message"))):
-                    self.pending.pop(qq, None)
-                    log("信任结算", qq + " 改口了，不沉")
+            if getattr(self, "last_said", None) is not None:
+                self.last_said[qq] = msg_text(ev.get("message"))
 
             if self.trust.blacklisted(qq):
                 self.stats["drop_black"] += 1
@@ -1782,6 +1780,9 @@ class Companion:
             user += chr(10) + "（现在是 " + str(_hh) + " 点，我还醒着。）"
         else:
             user += (chr(10) + "（现在是 " + str(_hh) + " 点，本来睡着了，是他把我叫起来的。）")
+        _eb = self.event_block() if getattr(self, "events", None) else ""
+        if _eb:
+            user += chr(10) + chr(10) + _eb
         _mw = self.mood.word() if getattr(self, "mood", None) else ""
         if _mw:
             user += chr(10) + _mw
@@ -1844,6 +1845,25 @@ class Companion:
                 "# 执行：消息进来即落，原文不改\n# 验证方式：原文对照\n"
                 "# 不适用条件：一句不成结论，要几条一起看")
         self.mem.write_index(nid, body, tags)
+
+
+    def open_events(self, qq: str = "") -> list:
+        """未解除的人格事件（2026-12-07 使用者定：事件要靠对应事件解除，不是认几个词）。"""
+        now = time.time()
+        return [dict(e, id=k) for k, e in (getattr(self, "events", {}) or {}).items()
+                if (not qq or e.get("qq") == qq) and now - float(e.get("ts") or now) < EVENT_TTL]
+
+    def event_block(self) -> str:
+        """把还没完的事顶到最前面：她要追着不放，不能听过就算了。"""
+        evs = self.open_events()
+        if not evs:
+            return ""
+        rows = []
+        for e in evs[:3]:
+            rows.append("· " + str(e.get("nick") or e.get("qq")) + " 说「" + str(e.get("what"))
+                        + "」，还没给你说法（追了 " + str(int(e.get("tries", 0))) + " 次）")
+        return ("## 还没完的事\n" + "\n".join(rows)
+                + "\n这些事没解除之前，接着往下追，别当没发生。")
 
     def recall_block(self, conv: str, query: str) -> str:
         """回复前自动翻旧账：她以前碰上类似的是怎么说的。
@@ -2196,6 +2216,9 @@ class Companion:
                 "friend 只在明显值得长期记时才填，宁缺勿滥。"
                 "blacklist 只在明确冒犯/骚扰时才填。都以你自己的判断为准。")
 
+        _eb = self.event_block() if getattr(self, "events", None) else ""
+        if _eb:
+            user += chr(10) + chr(10) + _eb
         _mw = self.mood.word() if getattr(self, "mood", None) else ""
         if _mw:
             user += chr(10) + _mw
@@ -2249,7 +2272,9 @@ class Companion:
                 # 情绪立刻起来（涉及人格翻倍），信任先不动（2026-12-07：
                 # 情绪是快变量能自调，没及时改正的偏差才沉到信任里）
                 self.mood.bump("out", persona=True)
-                self.pending[q] = {"what": what[:60], "ts": time.time()}
+                _eid = str(int(time.time() * 1000))
+                self.events[_eid] = {"qq": q, "nick": what and q, "what": what[:60],
+                                     "ts": time.time(), "tries": 0, "persona": True}
                 self.trust.note_person(q, "他说的跟我不一样：" + what[:60])
 
         for item in (data.get("blacklist") or []):
@@ -2687,24 +2712,45 @@ async def bucket_worker(c):
 
 
 
-async def pending_worker(c):
-    """对外偏差的结算（2026-12-07）。
+async def event_worker(c):
+    """人格事件的解除（2026-12-07）。
 
-    情绪当场就起来了，信任慢慢算：给了改正的时间（PENDING_WINDOW），
-    这期间他改口就销账，超时没改才沉到信任里。这就是「没及时改正」的口径。
+    遇到事件要有对应的事件来解除，不靠关键词表：她追一次、对方回一句，
+    由模型判这句算不算给说法。追到三次还不给说法，就沉到信任、事件闭合。
+    情绪当场起、信任慢着算，中间这几轮就是「及时改正」的窗口。
     """
     while True:
-        await asyncio.sleep(30)
-        now = time.time()
-        for q, rec in list(getattr(c, "pending", {}).items()):
-            if now - float(rec.get("ts") or now) < PENDING_WINDOW:
+        await asyncio.sleep(20)
+        for ev in c.open_events():
+            last = (c.last_said.get(ev["qq"]) or "").strip()
+            if not last:
                 continue
-            c.pending.pop(q, None)
             try:
-                c.trust.note_deviation(q, str(rec.get("what") or ""))
-                log("信任结算", q + " 到点没改口，沉到信任")
-            except Exception as e:
-                log("信任结算失败", type(e).__name__ + ": " + str(e)[:80])
+                said = c.llm.chat(
+                    "下面这个人刚说的话，有没有回应「" + str(ev["what"]) + "」这件事？"
+                    "认了、改口、给出理由、明确表态，都算回应 → closed；"
+                    "岔开别的话题、或者只是把原话再说一遍 → open。",
+                    "只回 closed 或 open，别的话不写。他说：" + last[:300],
+                    max_tokens=200).strip().lower()
+            except Exception:
+                continue
+            if said.startswith("closed"):
+                c.events.pop(ev["id"], None)
+                c.last_said.pop(ev["qq"], None)
+                log("事件解除", str(ev["qq"]) + " 给了说法：" + str(ev["what"])[:30])
+                continue
+            e = c.events.get(ev["id"])
+            if e is not None:
+                e["tries"] = int(e.get("tries", 0)) + 1
+                e["ts"] = time.time()
+                if e["tries"] >= 3:
+                    c.events.pop(ev["id"], None)
+                    try:
+                        c.trust.note_deviation(ev["qq"], str(ev["what"]))
+                    except Exception:
+                        pass
+                    log("事件解除", str(ev["qq"]) + " 追三次没说法，沉到信任")
+            c.last_said.pop(ev["qq"], None)
 
 
 async def sleep_worker(c):
@@ -2836,7 +2882,7 @@ async def main():
         + "；当前 " + ("醒着" if is_awake() else "睡着"))
     asyncio.create_task(heartbeat(c))
     asyncio.create_task(at_worker(c))
-    asyncio.create_task(pending_worker(c))
+    asyncio.create_task(event_worker(c))
     asyncio.create_task(sleep_worker(c))
     asyncio.create_task(bucket_worker(c))
     asyncio.create_task(reflect_worker(c))

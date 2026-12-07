@@ -1186,9 +1186,21 @@ def test_mood_is_fast_and_decays(tmp_path):
     assert m.value("out") != m.value("self")
 
 
-def test_pending_deviation_settles_only_after_the_window(tmp_path):
-    """没及时改正的对外偏差才沉到信任。"""
+def test_event_closes_only_by_a_real_answer(tmp_path):
+    """事件靠对应事件解除，不靠关键词：追三次没说法才沉信任（使用者 2026-12-07）。"""
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
-    assert "PENDING_WINDOW" in src and "pending_worker" in src
-    assert "到点没改口，沉到信任" in src
-    assert "改口了，不沉" in src
+    assert "def open_events" in src and "def event_block" in src
+    assert "event_worker" in src
+    assert "追三次没说法，沉到信任" in src
+    assert "别当没发生" in src
+
+
+def test_event_block_shows_what_is_unsettled(tmp_path):
+    c = object.__new__(q.Companion)
+    c.events = {"1": {"qq": "99", "nick": "Dogo.", "what": "灵枢就是猫",
+                      "ts": __import__("time").time(), "tries": 1}}
+    block = c.event_block()
+    assert "灵枢就是猫" in block and "追了 1 次" in block
+    assert "别当没发生" in block
+    c.events.clear()
+    assert c.event_block() == ""
