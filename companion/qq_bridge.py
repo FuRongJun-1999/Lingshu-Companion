@@ -1049,6 +1049,27 @@ def template_hit(text: str, olds, window: int = 5) -> str:
     return ""
 
 
+#: 复读判据：与近期说过的记忆串有连续 5 个字一样就算（2026-12-07 使用者定）
+REPEAT_N = 5
+
+
+def _ngrams(text: str, n: int = REPEAT_N) -> set:
+    t = _PUNCT.sub("", text or "")
+    return {t[i:i + n] for i in range(max(0, len(t) - n + 1))}
+
+
+def repeat_chunk(text: str, olds) -> str:
+    """回一个连着重了 5 个字的片段；没有就回空。"""
+    mine = _ngrams(text)
+    if not mine:
+        return ""
+    for old in olds:
+        hit = mine & _ngrams(old)
+        if hit:
+            return sorted(hit)[0]
+    return ""
+
+
 def same_topic(text: str, olds, ratio: float = 0.42) -> bool:
     """同一个意思又绕回来：跟最近说过的某句词面重合太多。
 
@@ -2037,11 +2058,9 @@ class Companion:
             return ""
         if any(same_voice(cand, o) for o in olds):
             return "这句你刚说过"
-        frag = same_fragment(cand, olds)
-        if frag:
-            return "半句刚说过：" + frag[:16]
-        if same_topic(cand, olds):
-            return "同一个意思绕回来了"
+        hit = repeat_chunk(cand, olds)
+        if hit:
+            return "连着 5 个字跟刚说过的一样：" + hit
         tpl = template_hit(cand, olds)
         if tpl:
             return "「" + tpl + "」这个说法刚用过"

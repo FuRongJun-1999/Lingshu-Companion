@@ -1249,3 +1249,11 @@ def test_stale_template_is_caught(tmp_path):
     import asyncio
     assert "摸头摸手" in asyncio.run(c.dup_reason("距离一直有，摸头摸手是群友那份", conv))
     assert asyncio.run(c.dup_reason("索引先重建", conv)) == ""
+
+
+def test_five_char_run_counts_as_repeat():
+    """连续 5 个字跟说过的记忆串一样就算复读（使用者 2026-12-07 定）。"""
+    assert q.REPEAT_N == 5
+    assert q.repeat_chunk("索引先重建再说", ["索引先重建再谈别的"])
+    assert q.repeat_chunk("摸了半天也没", ["摸了半天也没摸对"])
+    assert q.repeat_chunk("擦了重来", ["索引先重建再谈别的"]) == ""
