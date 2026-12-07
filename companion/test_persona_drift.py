@@ -1238,3 +1238,14 @@ def test_dup_reason_has_three_layers(tmp_path):
     import asyncio
     assert asyncio.run(c.dup_reason("空调那事翻来覆去也没个准。说清了就停", conv))
     assert asyncio.run(c.dup_reason("索引先重建，不然白搭", conv)) == ""
+
+
+def test_stale_template_is_caught(tmp_path):
+    """骨架词连用算复读（使用者指认「摸头摸手是」「手再往下」）。"""
+    c = object.__new__(q.Companion)
+    c.history = q.History(tmp_path / "h.json")
+    conv = "group:1"
+    c.history.add(conv, "x", "摸头摸手这档算认识，再往下得私聊")
+    import asyncio
+    assert "摸头摸手" in asyncio.run(c.dup_reason("距离一直有，摸头摸手是群友那份", conv))
+    assert asyncio.run(c.dup_reason("索引先重建", conv)) == ""

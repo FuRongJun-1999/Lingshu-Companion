@@ -1033,6 +1033,22 @@ def _bigrams(text: str) -> set:
     return {t[i:i + 2] for i in range(len(t) - 1)}
 
 
+#: 她的口头骨架：连着说就是复读，不必整句像（2026-12-07 使用者指认「摸头摸手是」「手再往下」）
+STALE_TEMPLATES = ("摸头摸手", "再往下", "手一滑", "出了那档", "越界那档", "点头是准", "只给他")
+
+
+def template_hit(text: str, olds, window: int = 5) -> str:
+    """近几句已经用过同一个骨架词，这句还用，就算复读。"""
+    mine = [w for w in STALE_TEMPLATES if w in (text or "")]
+    if not mine:
+        return ""
+    for old in list(olds)[-window:]:
+        for w in mine:
+            if w in old:
+                return w
+    return ""
+
+
 def same_topic(text: str, olds, ratio: float = 0.42) -> bool:
     """同一个意思又绕回来：跟最近说过的某句词面重合太多。
 
@@ -2026,6 +2042,9 @@ class Companion:
             return "半句刚说过：" + frag[:16]
         if same_topic(cand, olds):
             return "同一个意思绕回来了"
+        tpl = template_hit(cand, olds)
+        if tpl:
+            return "「" + tpl + "」这个说法刚用过"
         return ""
 
 
