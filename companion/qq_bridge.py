@@ -118,6 +118,7 @@ PROVIDER["model"] = str((_CFG.get("llm") or {}).get("model") or PROVIDER["model"
 LLM_EFFORT = str((_CFG.get("llm") or {}).get("reasoningEffort") or "low").strip().lower()
 
 GROUP_WINDOW = 10          # 满 10 条整理一次
+PENDING_WINDOW = 900        # 对外偏差给的改正时间（秒），过了没改才沉到信任
 FLUSH_SECONDS = 90         # 或 90 秒没满 10 条也整理（先到先触发）
 GROUP_CTX_RECENT = 4
 PRIVATE_CTX_RECENT = 20
@@ -413,6 +414,63 @@ class Memory:
 
 
 # ─────────────────────────── 信任 ───────────────────────────
+class Mood:
+    """情绪是快变量，信任是慢变量（2026-12-07 使用者定）。
+
+    自我情绪 = 对自己的预测偏差（说到没做到、自己和人格不一致）。
+    对外情绪 = 对别人的预测偏差（他说的和我看的不一样）。
+    涉及人格的偏差翻倍——被改人格是极高情绪化的事，等于自我被攻击。
+    情绪能自己衰减（自调），所以短窗；没及时改正的对外偏差才沉到信任里。
+    """
+    HALF = 600.0          # 10 分钟掉一半
+    PERSONA_WEIGHT = 2.0  # 涉及人格翻倍
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.d = {"self": {"v": 0.0, "t": time.time()},
+                  "out": {"v": 0.0, "t": time.time()}}
+        try:
+            self.d.update(json.loads(self.path.read_text(encoding="utf-8")))
+        except Exception:
+            pass
+        self._decay()
+
+    def _decay(self):
+        now = time.time()
+        for k, rec in self.d.items():
+            gap = now - float(rec.get("t") or now)
+            rec["v"] = round(float(rec.get("v") or 0.0) * (0.5 ** (gap / self.HALF)), 3)
+            rec["t"] = now
+
+    def bump(self, side: str, persona: bool = False, amount: float = 0.35):
+        self._decay()
+        rec = self.d.setdefault(side, {"v": 0.0, "t": time.time()})
+        rec["v"] = min(1.0, round(float(rec.get("v") or 0.0) + amount * (self.PERSONA_WEIGHT if persona else 1.0), 3))
+        rec["t"] = time.time()
+        try:
+            self.path.write_text(json.dumps(self.d), encoding="utf-8")
+        except Exception:
+            pass
+
+    def value(self, side: str) -> float:
+        self._decay()
+        return float((self.d.get(side) or {}).get("v") or 0.0)
+
+    def word(self) -> str:
+        """说人话，给她自己看——她得知道自己现在什么状态，才谈得上自调。"""
+        s, o = self.value("self"), self.value("out")
+        parts = []
+        if s >= 0.5:
+            parts.append("自己这边特别扭，像没做到")
+        elif s >= 0.2:
+            parts.append("自己这边有点别扭")
+        if o >= 0.5:
+            parts.append("对面那人把你戳到了，话别软")
+        elif o >= 0.2:
+            parts.append("对面那人的话硌着你了")
+        return ("（现在的状态：" + "；".join(parts) + "）") if parts else ""
+
+
 class Trust:
     """三态：observe / friend / blacklisted。信任能涨能降，黑名单入口即丢。"""
 
@@ -1501,6 +1559,8 @@ class Companion:
         self.soul = Soul(SOUL_PATH)
         self.mem = Memory(LIB_ROOT)
         self.trust = Trust(TRUST_PATH, self.mem)
+        self.mood = Mood(DATA_DIR / 'qq_mood.json')
+        self.pending = {}          # 待结算的对外偏差：qq -> {what, ts, persona}
         # 路径单点：与信任表同落 DATA_DIR。原写作 Path(__file__).with_name("data")，
         # 导致历史在仓库内、信任在 dataDir，两个 qq_history.json 并存且互相看不见。
         self.history = History(DATA_DIR / "qq_history.json")
@@ -1536,6 +1596,12 @@ class Companion:
             if SELF_QQ and (qq == SELF_QQ or str(snd.get("user_id") or "") == SELF_QQ):
                 self.stats["drop_self"] = self.stats.get("drop_self", 0) + 1
                 return
+
+            # 他改口了就不沉信任（2026-12-07）：给了改正时间，改了就销账
+            if getattr(self, "pending", None) and qq in self.pending:
+                if re.search(r"不是|不对|改成|应该说|认了|收回|说错", msg_text(ev.get("message"))):
+                    self.pending.pop(qq, None)
+                    log("信任结算", qq + " 改口了，不沉")
 
             if self.trust.blacklisted(qq):
                 self.stats["drop_black"] += 1
@@ -1716,6 +1782,9 @@ class Companion:
             user += chr(10) + "（现在是 " + str(_hh) + " 点，我还醒着。）"
         else:
             user += (chr(10) + "（现在是 " + str(_hh) + " 点，本来睡着了，是他把我叫起来的。）")
+        _mw = self.mood.word() if getattr(self, "mood", None) else ""
+        if _mw:
+            user += chr(10) + _mw
         # 私聊只有他，允许提他
         reply = await self.speak(system, user, allow_owner_refs=True, long=long,
                                  conv=conv)
@@ -1955,6 +2024,8 @@ class Companion:
                     if _frag:
                         ok, reason = False, "半句刚说过"
                         log("打回", "半句撞车：" + _frag[:20])
+                if not ok and getattr(self, "mood", None):
+                    self.mood.bump("self", amount=0.15)
             if ok:
                 return cand
             log("打回", "第 " + str(rnd) + " 次：" + reason[:90])
@@ -2058,6 +2129,9 @@ class Companion:
         user = ("## 有人在群里 @ 你\n"
                 + item.get("nick") + "(" + item.get("qq") + "): " + text
                 + "\n\n直接回他一句。")
+        _mw = self.mood.word() if getattr(self, "mood", None) else ""
+        if _mw:
+            user += chr(10) + _mw
         # 只有__OWNER__本人 @ 她时，才允许回复里提到他
         reply = await self.speak(
             system, user, allow_owner_refs=(str(item.get("qq") or "") == OWNER_QQ), conv=conv)
@@ -2122,6 +2196,9 @@ class Companion:
                 "friend 只在明显值得长期记时才填，宁缺勿滥。"
                 "blacklist 只在明确冒犯/骚扰时才填。都以你自己的判断为准。")
 
+        _mw = self.mood.word() if getattr(self, "mood", None) else ""
+        if _mw:
+            user += chr(10) + _mw
         # 这轮要出 summary + speakers + reply + friend + blacklist 五个字段，
         # 400 token 装不下，JSON 会在中途断掉 → 解析失败（实测 10-24、10-28 三连败）。
         raw = self.llm.chat(system, user, max_tokens=8000)
@@ -2169,7 +2246,10 @@ class Companion:
             if not q or not what or q == OWNER_QQ:
                 continue
             if str((item or {}).get("agree", "")).lower() == "false":
-                self.trust.note_deviation(q, what[:60])
+                # 情绪立刻起来（涉及人格翻倍），信任先不动（2026-12-07：
+                # 情绪是快变量能自调，没及时改正的偏差才沉到信任里）
+                self.mood.bump("out", persona=True)
+                self.pending[q] = {"what": what[:60], "ts": time.time()}
                 self.trust.note_person(q, "他说的跟我不一样：" + what[:60])
 
         for item in (data.get("blacklist") or []):
@@ -2606,6 +2686,27 @@ async def bucket_worker(c):
         await asyncio.sleep(3 * 3600)
 
 
+
+async def pending_worker(c):
+    """对外偏差的结算（2026-12-07）。
+
+    情绪当场就起来了，信任慢慢算：给了改正的时间（PENDING_WINDOW），
+    这期间他改口就销账，超时没改才沉到信任里。这就是「没及时改正」的口径。
+    """
+    while True:
+        await asyncio.sleep(30)
+        now = time.time()
+        for q, rec in list(getattr(c, "pending", {}).items()):
+            if now - float(rec.get("ts") or now) < PENDING_WINDOW:
+                continue
+            c.pending.pop(q, None)
+            try:
+                c.trust.note_deviation(q, str(rec.get("what") or ""))
+                log("信任结算", q + " 到点没改口，沉到信任")
+            except Exception as e:
+                log("信任结算失败", type(e).__name__ + ": " + str(e)[:80])
+
+
 async def sleep_worker(c):
     """睡眠期每 30 分钟整理一次；醒着时待命不动。"""
     while True:
@@ -2735,6 +2836,7 @@ async def main():
         + "；当前 " + ("醒着" if is_awake() else "睡着"))
     asyncio.create_task(heartbeat(c))
     asyncio.create_task(at_worker(c))
+    asyncio.create_task(pending_worker(c))
     asyncio.create_task(sleep_worker(c))
     asyncio.create_task(bucket_worker(c))
     asyncio.create_task(reflect_worker(c))

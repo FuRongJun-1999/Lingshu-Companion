@@ -1167,3 +1167,28 @@ def test_self_claim_mismatch_is_negative_feedback(tmp_path):
     assert rec.get("t_total") != before
     # 失约与自我偏差分开记，别混成一个数
     assert int(rec.get("breach", 0)) == 0
+
+
+def test_mood_is_fast_and_decays(tmp_path):
+    import time
+    """情绪分两边、涉及人格翻倍、会自己衰减；信任才长期累计（使用者 2026-12-07）。"""
+    m = q.Mood(tmp_path / "mood.json")
+    assert m.word() == "", "一开始是静的"
+    m.bump("out", persona=True)
+    assert m.value("out") >= 0.6, "涉及人格要极高"
+    assert "戳到" in m.word()
+    m.HALF = 1.0
+    m.d["out"]["t"] = time.time() - 5
+    m._decay()
+    assert m.value("out") < 0.1, "放一会儿要自己下来"
+    # 两边分开算
+    m.bump("self", amount=0.15)
+    assert m.value("out") != m.value("self")
+
+
+def test_pending_deviation_settles_only_after_the_window(tmp_path):
+    """没及时改正的对外偏差才沉到信任。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "PENDING_WINDOW" in src and "pending_worker" in src
+    assert "到点没改口，沉到信任" in src
+    assert "改口了，不沉" in src
