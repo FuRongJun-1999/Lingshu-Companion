@@ -67,12 +67,14 @@ def _node(text, tags):
     return {"content": "# 子功能：" + text, "tags": tags}
 
 
-def test_untrusted_group_material_is_not_injected():
+def test_untrusted_gets_a_five_percent_sliver():
+    """生人材料不是全丢，只留 5% 的缝：20 条留 1 条，且标「别当准」。"""
     trust = FakeTrust({"111": {"state": "observe", "score": 0.3}})
-    items = [_node("甲说：她最喜欢妈妈", ["qq", "group", "src:qq:111"])]
-    block = q.fmt_mem(items, trust, audience="group")
-    assert "最喜欢妈妈" not in block
-    assert "信任度不足" in block
+    many = [_node("甲说：第%d句" % i, ["qq", "group", "src:qq:111"]) for i in range(21)]
+    block = q.fmt_mem(many, trust, audience="group")
+    kept = [i for i in range(21) if ("第%d句" % i) in block]
+    assert len(kept) == 1, "5% 红线没生效：留了 %d 条" % len(kept)
+    assert "别当准" in block
 
 
 def test_friend_material_is_injected_with_source_label():
@@ -86,14 +88,17 @@ def test_friend_material_is_injected_with_source_label():
 def test_unknown_speaker_counts_as_untrusted():
     trust = FakeTrust({})
     items = [_node("陌生人断言", ["qq", "group", "src:qq:999"])]
-    assert "陌生人断言" not in q.fmt_mem(items, trust, audience="group")
+    block = q.fmt_mem(items, trust, audience="group")
+    assert "陌生人断言" in block and "别当准" in block
 
 
 def test_weakest_link_decides_when_many_speakers():
     trust = FakeTrust({"1": {"state": "friend", "score": 0.9},
                        "2": {"state": "observe", "score": 0.3}})
     items = [_node("两人一起说的事", ["qq", "group", "src:qq:1", "src:qq:2"])]
-    assert "两人一起说的事" not in q.fmt_mem(items, trust, audience="group")
+    block = q.fmt_mem(items, trust, audience="group")
+    # 按最低那个判 → 算生人材料，占 5% 的缝并标出来，不当成可信
+    assert "别当准" in block and "可信·群友" not in block
 
 
 def test_private_audience_skips_trust_gate():
@@ -1096,3 +1101,20 @@ def test_night_consolidate_only_counts_trusted(tmp_path):
         if st == "friend" or m.get("at_me"):
             kept.append(m["nick"])
     assert kept == ["熟人", "生人@我"]
+
+
+def test_compress_keeps_people_and_checks_afterwards():
+    """压缩不许把人压没：prompt 要求留住人名与关系，压完还要读回点一遍。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "压缩不许把人和关系压没" in src
+    assert "after_compress_check" in src
+    assert "人物印象与关系都在" in src
+
+
+def test_group_dialog_is_written_down():
+    """群对话要落底（使用者 2026-12-05：能检索）。生人也落，限流交给注入端。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    i = src.index("def note_dialog")
+    seg = src[i:i + 900]
+    assert "qq_dialog_" in seg and "untrusted" in seg
+    assert "限流交给注入端" in seg
