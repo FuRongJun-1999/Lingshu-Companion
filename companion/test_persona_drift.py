@@ -1118,3 +1118,20 @@ def test_group_dialog_is_written_down():
     seg = src[i:i + 900]
     assert "qq_dialog_" in seg and "untrusted" in seg
     assert "限流交给注入端" in seg
+
+
+def test_negative_lessons_take_regex(tmp_path):
+    """一条判据要管一大片用法时要能写正则：破折号、「认」除「认知」之外都算犯规。"""
+    import lessons
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    lessons.set_root(lib)
+    cg = q.Memory(str(lib)).cg()
+    lessons.record_negative(cg, "re:——", "，", kind=lessons.KIND_WORD, why="t", scope="group")
+    lessons.record_negative(cg, "re:认(?!知)", "", kind=lessons.KIND_JUDGE, why="t", scope="group")
+    assert lessons.check(cg, "修到哪算完——不说", "group")[0] == "block"
+    assert lessons.check(cg, "名字记下只算认识", "group")[0] == "warn"
+    assert lessons.check(cg, "认知归认知，别的不算", "group")[1] == []
+    # rewrite 走 sub，不把正则当字面
+    got = lessons.apply_rewrite("甲——乙", [{"bad": "re:——", "kind": "word", "good": "，"}])
+    assert got == "甲，乙"

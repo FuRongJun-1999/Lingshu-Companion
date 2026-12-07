@@ -910,6 +910,15 @@ _PUNCT = re.compile(r"[，。！？、；：,.!?;:~～\s…—─]")
 VOICE_SAME_HEAD = 4
 
 
+#: 正则型负记忆在提示里说人话，别把 re: 原文杵给她看。
+NEG_SAY = {"re:——": "破折号「——」，改用逗号", "re:认(?!知)": "「认」字，除了「认知」都不留"}
+
+
+def say_bad(bad: str) -> str:
+    """把判据原文翻成人话，翻不着就照原样回。"""
+    return NEG_SAY.get(bad, bad)
+
+
 def same_voice(a: str, b: str) -> bool:
     """两句撞不撞车：去掉标点后完全一样，或者开头一模一样。
 
@@ -1866,16 +1875,16 @@ class Companion:
                     log("负记忆", "改写：" + _hits[0]["bad"] + " → " + _hits[0]["good"][:20])
                     cand = fixed
             elif _v == "block":
-                log("负记忆", "打回：" + _hits[0]["bad"][:30])
-                cur = (user + "\n\n" + "（「" + _hits[0]["bad"] + "」这个说法他说过不对"
+                log("负记忆", "打回：" + say_bad(_hits[0]["bad"])[:30])
+                cur = (user + "\n\n" + "（「" + say_bad(_hits[0]["bad"]) + "」这个他说过不对"
                        + ("，该写成「" + _hits[0]["good"] + "」" if _hits[0]["good"] else "")
                        + "。重说一遍。）")
                 continue
             elif _v == "warn":
                 # 判断类不拦，但**得让她看见**——原来只进日志，她下次照犯，
                 # 等于白记（2026-12-05 补）。命中的旧错在她回答前递一句就够。
-                said = "；".join("「" + h["bad"] + "」" for h in _hits[:2])
-                log("负记忆", "提醒：" + said)
+                said = "；".join(say_bad(h["bad"]) for h in _hits[:2])
+                log("负记忆", "提醒：" + said[:40])
                 cur = (user + "\n\n" + "（先看一眼：你以前在这儿摔过——" + said
                        + "，照搬过就换个说法重说一遍。）")
                 continue

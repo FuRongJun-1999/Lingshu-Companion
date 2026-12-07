@@ -258,7 +258,15 @@ def check(cg, text: str, scope: str = "") -> tuple:
         if not m:
             continue
         bad = m.group(1).strip()
-        if not bad or bad not in t:
+        # 支持正则型（bad 写成 re:...）：一条要管一大片用法时逐词列会漏，
+        # 比如「认」只许出现在「认知」里（2026-12-05），词的变体列不完。
+        if bad.startswith("re:"):
+            try:
+                if not re.search(bad[3:], t):
+                    continue
+            except re.error:
+                continue
+        elif not bad or bad not in t:
             continue
         kind = KIND_JUDGE if ("judge" in f.name or "judge" in body[:300]) else KIND_WORD
         fixed = re.search(r"# 该改成：(.+)", body)
@@ -285,5 +293,11 @@ def apply_rewrite(text: str, hits: list) -> str:
     out = text
     for h in hits:
         if h["kind"] == KIND_WORD and h["good"]:
-            out = out.replace(h["bad"], h["good"])
+            if str(h["bad"]).startswith("re:"):
+                try:
+                    out = re.sub(h["bad"][3:], h["good"], out)
+                except re.error:
+                    pass
+            else:
+                out = out.replace(h["bad"], h["good"])
     return out
