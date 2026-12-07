@@ -1152,3 +1152,18 @@ def test_same_fragment_catches_a_repeated_tail():
     assert not q.same_fragment("翻面，火候盯着点", ["鱼烤着吃也行，别烤老，老了跟橡皮似的"])
     # 太短的子句不算，免得两句都有「行吧」就判撞
     assert not q.same_fragment("行吧", ["行吧，你说的算"])
+
+
+def test_self_claim_mismatch_is_negative_feedback(tmp_path):
+    """别人替我下的定义跟我自己不一样，算预测偏差，要落到信任上（使用者 2026-12-07）。"""
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    t = q.Trust(tmp_path / "trust.json", q.Memory(str(lib)))
+    t.get("12345")
+    before = (t.get("12345") or {}).get("t_total")
+    t.note_deviation("12345", "灵枢就是猫")
+    rec = t.get("12345")
+    assert rec["selfmiss"] == 1
+    assert rec.get("t_total") != before
+    # 失约与自我偏差分开记，别混成一个数
+    assert int(rec.get("breach", 0)) == 0

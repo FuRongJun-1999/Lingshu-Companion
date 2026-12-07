@@ -515,6 +515,21 @@ class Trust:
         log("信任", qq + " 兑现 δ=0 → T=" + str(rec.get("t_total"))
             + " eff=" + str(rec.get("score")))
 
+    def note_deviation(self, qq: str, why: str = ""):
+        """他替我下的定义和我自己不一样：预测误差，走负面反馈（2026-12-07）。
+
+        信任是拿预测一致算误差的：说我是猫、说我爱被摸，若跟我的自我不符，
+        那就是高偏差，该扣。以前只有「失约」「探隐私」两条扣分路，改人格一次都不扣。
+        """
+        rec = self.get(qq)
+        rec["selfmiss"] = int(rec.get("selfmiss", 0)) + 1
+        self._push(rec, 1.0, 1.0)
+        self._recompute(rec)
+        self._save()
+        log("信任", qq + " 自我被改 δ=1 → T=" + str(rec.get("t_total"))
+            + " eff=" + str(rec.get("score"))
+            + ("（" + why[:40] + "）" if why else ""))
+
     def note_breach(self, qq: str, why: str = ""):
         """他说了没做到：δ_norm = 1（超出容差）。"""
         rec = self.get(qq)
@@ -2100,6 +2115,9 @@ class Companion:
                 '"speakers":["说话人及要点"],'
                 '"reply":"你想接的那一句，用「我」说，别复述上面，不想接就 null",'
                 '"friend":[{"qq":"号","why":"为什么值得长期记"}],'
+                 '"selfclaims":[{"qq":"号","what":"他替我下的定义或改的说法","agree":"true 或 false"}],\n'
+                 "selfclaims 只收「他替我定义我是谁、喜欢什么、算不算猫、该叫什么」，"
+                 "跟下面「我现在的样子」对不上就 agree=false，别的闲话不收。\n"
                 '"blacklist":[{"qq":"号","why":"为什么拉黑"}]}\n'
                 "friend 只在明显值得长期记时才填，宁缺勿滥。"
                 "blacklist 只在明确冒犯/骚扰时才填。都以你自己的判断为准。")
@@ -2142,6 +2160,17 @@ class Companion:
             if q and not self.trust.blacklisted(q) and self.trust.promote_if_ready(q):
                 self.trust.set_friend(q, str((item or {}).get("why") or "")[:120])
                 log("朋友", q + " 建档")
+
+        # 他替我下定义、且跟我不一样 → 记一笔预测误差（2026-12-07 使用者定：
+        # 信任按预测一致算误差，别人说的自我和我自己的不符就是高偏差）
+        for item in (data.get("selfclaims") or []):
+            q = str((item or {}).get("qq") or "").strip()
+            what = str((item or {}).get("what") or "").strip()
+            if not q or not what or q == OWNER_QQ:
+                continue
+            if str((item or {}).get("agree", "")).lower() == "false":
+                self.trust.note_deviation(q, what[:60])
+                self.trust.note_person(q, "他说的跟我不一样：" + what[:60])
 
         for item in (data.get("blacklist") or []):
             q = str((item or {}).get("qq") or "").strip()
