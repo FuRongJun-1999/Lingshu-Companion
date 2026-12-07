@@ -1395,8 +1395,7 @@ class OneBot:
         self.on_speak = on_speak
         self.ws = None
         self.echo = 0
-        self.events = {}          # 未解除的人格事件：id -> {qq, nick, what, ts, tries}
-        self.last_said = {}       # qq -> 他最近一句话，供事件判定用
+        self.pending = {}          # RPC 回执 future 表（echo -> future）
 
     def _after_send(self, text: str, kind: str):
         """把发出的回复交给桌面形象；阻塞操作丢线程，别卡住 OneBot 循环。"""
@@ -1561,7 +1560,8 @@ class Companion:
         self.mem = Memory(LIB_ROOT)
         self.trust = Trust(TRUST_PATH, self.mem)
         self.mood = Mood(DATA_DIR / 'qq_mood.json')
-        self.pending = {}          # 待结算的对外偏差：qq -> {what, ts, persona}
+        self.events = {}          # 未解除的人格事件：id -> {qq, nick, what, ts, tries}
+        self.last_said = {}       # qq -> 他最近一句话，供事件判定用
         # 路径单点：与信任表同落 DATA_DIR。原写作 Path(__file__).with_name("data")，
         # 导致历史在仓库内、信任在 dataDir，两个 qq_history.json 并存且互相看不见。
         self.history = History(DATA_DIR / "qq_history.json")
