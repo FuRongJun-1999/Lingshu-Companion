@@ -1982,7 +1982,20 @@ class Companion:
             return
         self.gbuffers[g].clear()
         self.glast[g] = time.time()
-        convo = "\n".join(m["nick"] + "(" + m["qq"] + "): " + m["text"] for m in batch)
+        # 跟夜间整理同一条规矩（2026-12-05）：不熟的人说的话不进摘要，
+        # 否则每十条就把一屋子生人灌进她的存档。@ 过我的照留。
+        kept = []
+        for m in batch:
+            try:
+                _st = (self.trust.get(str(m.get("qq"))) or {}).get("state")
+            except Exception:
+                _st = None
+            if _st == "friend" or m.get("at_me"):
+                kept.append(m)
+        if not kept:
+            log("群整理", str(g) + " 这 " + str(len(batch)) + " 条没有信任够的人，跳过")
+            return
+        convo = fmt_msgs(kept).replace("## 最近的消息" + chr(10), "")
         mems = self.mem.search(convo[:800], k=4, allow_private=True)
         conv = "group:" + g
         hist = self.history.render(conv)
