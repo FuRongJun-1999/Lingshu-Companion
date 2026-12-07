@@ -1135,3 +1135,12 @@ def test_negative_lessons_take_regex(tmp_path):
     # rewrite 走 sub，不把正则当字面
     got = lessons.apply_rewrite("甲——乙", [{"bad": "re:——", "kind": "word", "good": "，"}])
     assert got == "甲，乙"
+
+
+def test_proactive_reply_also_checks_negatives():
+    """主动接话是群里的大多数，负记忆必须也管这条路（原来只过验收，破折号全漏）。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    i = src.index('log("打回", "批次：')
+    seg = src[max(0, i - 1200):i]
+    assert "lessons.check(self.mem.cg(), cand" in seg
+    assert "apply_rewrite" in seg

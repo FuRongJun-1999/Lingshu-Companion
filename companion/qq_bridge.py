@@ -2119,6 +2119,18 @@ class Companion:
         # 批次回复也过验收：不过就打回重生成
         cand = finalize_reply(reply[:REPLY_MAX_CHARS * 3])
         ok, reason = (await self.review_output(cand)) if cand else (False, "空")
+        # 主动接话也得过负记忆（2026-12-05）：原来只过验收，破折号与「认」
+        # 全漏在这条路上——群里绝大多数话是主动说的，不是被 @ 的。
+        import lessons
+        lessons.set_root(LIB_ROOT)
+        _v, _hits = lessons.check(self.mem.cg(), cand, "group")
+        if _v == "rewrite" and _hits:
+            fixed = lessons.apply_rewrite(cand, _hits)
+            if fixed != cand:
+                log("负记忆", "改写：" + say_bad(_hits[0]["bad"]))
+                cand = fixed
+        elif _v in ("block", "warn") and _hits:
+            ok, reason = False, "「" + say_bad(_hits[0]["bad"]) + "」"
         if not ok:
             log("打回", "批次：" + str(reason)[:90])
             cand = await self.speak(system, user + "\n\n（上一版被打回：" + str(reason)[:120] + "）", rounds=2, conv=conv)
