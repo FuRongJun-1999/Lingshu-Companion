@@ -1257,3 +1257,12 @@ def test_five_char_run_counts_as_repeat():
     assert q.repeat_chunk("索引先重建再说", ["索引先重建再谈别的"])
     assert q.repeat_chunk("摸了半天也没", ["摸了半天也没摸对"])
     assert q.repeat_chunk("擦了重来", ["索引先重建再谈别的"]) == ""
+
+
+def test_body_parts_count_as_self_claims():
+    """身体部件算自我：群友说「摸摸尾巴」要判成偏差，不能闷头认（使用者 2026-12-07）。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    i = src.index("selfclaims 只收")
+    seg = src[i:i + 400]
+    assert "尾巴、耳朵、毛、爪" in seg
+    assert "算不一样，agree 给 false" in seg
