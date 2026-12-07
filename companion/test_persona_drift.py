@@ -1204,3 +1204,19 @@ def test_event_block_shows_what_is_unsettled(tmp_path):
     assert "别当没发生" in block
     c.events.clear()
     assert c.event_block() == ""
+
+
+def test_gate_only_fires_on_body_or_name():
+    """问可以、想可以、说挑词：纯技术题不问越界（使用者 2026-12-07）。"""
+    assert q.topic_flag("过来让我摸摸头") == "body"
+    assert q.topic_flag("你叫什么名字") == "name"
+    assert q.topic_flag("97 和 100 的最小公倍数") == "none"
+
+
+def test_same_topic_catches_a_reworded_repeat():
+    """换着词绕回同一句也算撞车；换了题就放行。"""
+    a = "点头是准，可手真往下走就出了摸头那档"
+    b = "越界。往下就不是摸头那档了，点头是准，手一滑照样出界"
+    assert q.same_topic(a, [b])
+    assert not q.same_topic("看库多大，几千条几十秒", [b])
+    assert not q.same_topic("行吧", [b]), "太短的句子别误判"
