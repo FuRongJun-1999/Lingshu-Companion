@@ -2076,6 +2076,8 @@ class Companion:
         日常仍是 REPLY_MAX_CHARS 且一句话收尾（结尾标点由 finalize 去掉）。
         """
         cap = LONG_MAX_CHARS if long else REPLY_MAX_CHARS
+        _tried = []          # 这轮撞过的句子，摊给她看，免得反复撞同一段
+        _last = ""
         # 回答之前先让她自己过一遍：这句是不是她该说的。
         # 起因（2026-12-05）：群里轮番摸头，她把群友的「顺毛」「喵」当成自己的往下学，
         # 一句话都没有经过判断，越演越短、还整句重发。
@@ -2142,16 +2144,26 @@ class Companion:
             if LOOKUP.search(cand) and conv:
                 cand = await self.lookup_and_continue(system, cur, cand, conv, cap, long)
             ok, reason = await self.review_output(cand, allow_owner_refs, nl_ok=long)
+            _last = cand
             if ok:
                 _dup = await self.dup_reason(cand, conv)
                 if _dup:
                     log("打回", "撞车：" + _dup[:24])
-                    cur = (user + "\n\n（这有点像：" + _dup + "，换个说法重说，别把判据念出来。）")
+                    _tried.append(cand)
+                    # 把撞过的句子摊给她看：只说「有点像」她会一直撞同一段
+                    # （2026-12-07 私聊「留到最后吃」三连撞，三次全废、整条不发）
+                    _seen = "；".join("「" + t[:26] + "」" for t in _tried[-2:])
+                    cur = (user + "\n\n（上一版：" + _seen + " 都跟她以前说过的撞上了："
+                           + _dup + "。别再绕着这几句，换个说法。）")
                     continue
                 return cand
             log("打回", "第 " + str(rnd) + " 次：" + reason[:90])
             cur = (user + "\n\n（上一版被打回：" + reason[:120]
                    + "。按规矩重说一遍，别重犯。）")
+        # 三次全撞也别哑着（2026-12-07）：宁可回一句重了的，也别让对面看到没回。
+        if _last:
+            log("打回", "三次都没过，发最后那版")
+            return _last
         log("打回", "三次都没过，本条不发")
         return None
 
