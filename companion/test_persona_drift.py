@@ -1266,3 +1266,17 @@ def test_body_parts_count_as_self_claims():
     seg = src[i:i + 400]
     assert "尾巴、耳朵、毛、爪" in seg
     assert "算不一样，agree 给 false" in seg
+
+
+def test_voice_mark_is_parsed():
+    """开头写 [语音] 就发语音，不写发文字；标记要剥掉（使用者 2026-12-07）。"""
+    assert q.VOICE_MARK.search("[语音] 过来")
+    assert q.VOICE_MARK.search("【语音】嗯")
+    assert q.VOICE_MARK.sub("", "[语音] 过来吃饭").strip() == "过来吃饭"
+    assert not q.VOICE_MARK.search("没有标记")
+
+
+def test_all_three_exits_go_through_deliver():
+    """出口不能分叉：私聊、@、主动都走 deliver，语音分流才不漏。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert src.count("await self.deliver(") >= 3
