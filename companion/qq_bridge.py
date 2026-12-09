@@ -600,6 +600,8 @@ class Trust:
         """他说了没做到：δ_norm = 1（超出容差）。"""
         rec = self.get(qq)
         rec["breach"] = int(rec.get("breach", 0)) + 1
+        # 记下时间（2026-12-08）：一次失约原来永久堵死升格，认错也回不来。
+        rec["breach_ts"] = (list(rec.get("breach_ts") or []) + [time.time()])[-20:]
         self._push(rec, 1.0, 1.0)
         self._recompute(rec)
         self._save()
@@ -622,6 +624,10 @@ class Trust:
             return False
         # 失约只拦近期（2026-12-08）：14 天前的旧账不该一直压着，
         # 否则一次「晚点发你」就永久没朋友当。老账仍在 deltas 里影响分数。
+        if int(rec.get("breach", 0)) > 0 and not rec.get("breach_ts"):
+            # 老记录没有时间戳（2026-12-08 复核）：当成刚好过期，给一次机会，别永久挡
+            rec["breach_ts"] = [time.time() - (BREACH_MEMORY_DAYS + 1) * 86400]
+            self._save()
         _recent = [t for t in (rec.get("breach_ts") or [])
                    if time.time() - float(t) < BREACH_MEMORY_DAYS * 86400]
         if _recent or (int(rec.get("breach", 0)) > 0 and not rec.get("breach_ts")):
@@ -1771,7 +1777,7 @@ class Companion:
                 self.stats["group_msgs"] += 1
                 # 位置提前会污染：白名单外的群、拉黑号说的话也能闭合事件（2026-12-08）
                 if getattr(self, "last_said", None) is not None:
-                    self.last_said[qq] = msg_text(ev.get("message"))
+                    self.last_said[qq] = (msg_text(ev.get("message")), time.time())
                 self.trust.touch(qq, nick)
                 txt = msg_text(ev.get("message"))
                 at = is_at_me(ev.get("message"), txt)
@@ -2515,10 +2521,9 @@ class Companion:
                 self.events[_eid] = {"qq": q, "nick": what and q, "what": what[:60],
                                      "ts": time.time(), "tries": 0, "persona": True}
                 self.trust.note_person(q, "他说的跟我不一样：" + what[:60])
-                # 开事件时清掉他上一句（2026-12-08 复核指出）：否则下一轮 20 秒
-                # 就拿「当初定义他那句」去判闭合，事件刚开就被自己关掉。
-                self.last_said.pop(q, None)
-
+                # 记下开事件的时间（2026-12-08 复核）：不 pop 上一句，既留住触发凭据，
+                # 又只认事件之后的话——不然事件刚开就被那句定义自己关掉。
+                self.events[_eid]["since_ts"] = time.time()
         # 一次最多拉黑 2 人（2026-12-08：原来无上限、无人工）
         for item in list(data.get("blacklist") or [])[:2]:
             q = str((item or {}).get("qq") or "").strip()
@@ -2981,7 +2986,13 @@ async def event_worker(c):
     while True:
         await asyncio.sleep(20)
         for ev in c.open_events():
-            last = (c.last_said.get(ev["qq"]) or "").strip()
+            _pair = c.last_said.get(ev["qq"])           # (文本, 时间)
+            last = (_pair[0] if isinstance(_pair, tuple) else (_pair or "")).strip()
+            _said_ts = (_pair[1] if isinstance(_pair, tuple) else 0.0)
+            # 事件之后说的话才算（2026-12-08 复核）：事件开着时不动上一句当凭据，
+            # 但也不能拿开事件之前那句去判闭合。
+            if _said_ts <= float(ev.get("since_ts") or 0):
+                continue
             if not last:
                 continue
             # 一句「嗯」「行」不算给了说法（2026-12-08）：寒暄会把事件轻率关掉

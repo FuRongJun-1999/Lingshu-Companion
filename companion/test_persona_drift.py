@@ -1331,8 +1331,8 @@ def test_private_quota_wider_than_group(tmp_path):
 def test_last_said_moved_after_filters():
     """last_said 必须在黑名单/白名单判定之后，否则拉黑号也能闭合事件。"""
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
-    assert src.index("drop_black") < src.index('self.last_said[qq] = msg_text')
-    assert src.index("drop_group") < src.index('self.last_said[qq] = msg_text')
+    assert src.index("drop_black") < src.index("self.last_said[qq] = (msg_text")
+    assert src.index("drop_group") < src.index("self.last_said[qq] = (msg_text")
 
 
 def test_short_line_does_not_close_event():
@@ -1341,11 +1341,11 @@ def test_short_line_does_not_close_event():
     assert "寒暄会把事件轻率关掉" in src
 
 
-def test_new_event_clears_stale_last_said():
-    """开事件时要清掉他上一句，否则事件刚开就被旧话关掉（2026-12-08 复核）。"""
+def test_new_event_records_since_ts():
+    """开事件要记时间、只认之后的话，别被那句定义自己关掉（2026-12-08 复核）。"""
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     i = src.index('"persona": True}')
-    assert "last_said.pop(q, None)" in src[i:i + 260]
+    assert "since_ts" in src[i:i + 400], "改成记时间，不再 pop"
 
 
 def test_parallel_events_close_one_at_a_time():
@@ -1376,7 +1376,9 @@ def test_old_breach_expires_but_fresh_blocks(tmp_path):
     t.get("555")["breach_ts"] = [_t.time() - (q.BREACH_MEMORY_DAYS + 1) * 86400]
     assert t.promote_if_ready("555"), "过期失约不该再拦"
     t.get("555").pop("breach_ts")
-    assert not t.promote_if_ready("555"), "老记录没时间戳仍按有失约算"
+    # 老记录没时间戳：现在按「刚好过期」补一次机会，不再永久挡（2026-12-08 复核）
+    assert t.promote_if_ready("555"), "老记录不该永久挡"
+    assert t.get("555").get("breach_ts"), "补上的时间要落库"
 
 
 def test_privacy_hits_expire_within_window(tmp_path):
