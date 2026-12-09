@@ -1486,6 +1486,19 @@ def finalize_reply(text: str, keep_nl: bool = False) -> str:
     return t
 
 
+#: 句末标点。群里回话只留第一句，多的砍掉（2026-12-09 使用者定）。
+_SENT_END = "。！？!?；;"
+
+
+def first_sentence(text: str) -> str:
+    """只留第一句：提示词要她只说一句，这里是不听话时的硬兜。"""
+    t = (text or "").strip()
+    for i, ch in enumerate(t):
+        if ch in _SENT_END:
+            return t[:i] if i else t[:1]
+    return t
+
+
 def msg_stamp(ts) -> str:
     """OneBot 每条消息都带 time。打成 [月-日 时:分]，给她看每条是什么时候说的。"""
     try:
@@ -2514,8 +2527,9 @@ class Companion:
         user = ("## 有人在群里 @ 你\n"
                 + item.get("nick") + "(" + item.get("qq") + "): " + text
                  + "\n\n直接回他一句。"
-                  # 2026-12-09：她老在群里发长评。一条只说一件事，
-                  "别把几件事串成一句，别超 40 字。")
+                 # 2026-12-09 使用者原话：一句回话只说一件事，以自己的感受说，
+                 # 只说一句话，不多说。
+                 "一句回话只说一件事，用自己的感受说，只说一句话，不多说。")
         _mw = self.mood.word() if getattr(self, "mood", None) else ""
         if _mw:
             user += chr(10) + _mw
@@ -2526,6 +2540,8 @@ class Companion:
             self.stats["blocked"] = self.stats.get("blocked", 0) + 1
             return
         # 引用被回的那条（2026-12-09）：群里人一多，不引就不知道在回谁
+        if not wants_long(text):           # 要长文的例外，别把开头一句当全文
+            reply = first_sentence(reply)
         await self.deliver(reply, group=g, reply_to=item.get("mid"))
         self.history.add(conv, text, reply)
         await self.maybe_compress(conv)
@@ -2580,7 +2596,7 @@ class Companion:
                  # 不是给整段写评语——所以明确要求点住具体那个点。
                  "reply 要接住某一个具体的点（谁说了什么、哪个词好玩），"
                  "不要总结这一批在聊什么，summary 已经总结了，reply 别再说一遍。"
-                 "reply 别超 40 字，一条只说一件事。"
+                 "reply 也一样：一句只说一件事，用自己的感受说，只说一句，不多说。"
                 '"friend":[{"qq":"号","why":"为什么值得长期记"}],'
                  '"selfclaims":[{"qq":"号","what":"他替我下的定义或改的说法","agree":"true 或 false"}],\n'
                  "selfclaims 只收「他替我定义我是谁、喜欢什么、算不算猫、该叫什么、"
@@ -2701,9 +2717,9 @@ class Companion:
             return
         reply = cand
         # 主动接话也引用：她说的是这一句，不是整批（2026-12-09）
+        reply = first_sentence(reply)     # 群里只说一句
         await self.deliver(reply, group=g,
                            reply_to=(kept[-1].get("mid") if kept else None))
-        self.history.add(conv, convo[:400], reply)
         await self.maybe_compress(conv)
         self.stats["replies"] += 1
         log("群回", "主动 " + reply[:40])

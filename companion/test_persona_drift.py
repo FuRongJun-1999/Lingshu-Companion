@@ -1556,3 +1556,13 @@ def test_reply_targets_are_wired():
     assert 'reply_to=item.get("mid")' in inspect.getsource(q.Companion.handle_at)
     assert 'kept[-1].get("mid")' in inspect.getsource(q.Companion.handle_group)
     assert '"mid": ev.get("message_id")' in inspect.getsource(q.Companion.on_event)
+
+
+def test_group_reply_keeps_one_sentence():
+    """群里只说一句：提示词不够就硬截（2026-12-09 使用者定）。"""
+    assert q.first_sentence("分层存，一份原话一份摘要。后面还有一句。") == "分层存，一份原话一份摘要"
+    assert q.first_sentence("就一句") == "就一句"
+    assert q.first_sentence("真的？后面还有") == "真的"
+    import inspect
+    assert "first_sentence(reply)" in inspect.getsource(q.Companion.handle_at)
+    assert "first_sentence(reply)" in inspect.getsource(q.Companion.handle_group)
