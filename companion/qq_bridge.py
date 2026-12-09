@@ -144,6 +144,8 @@ PRIVACY_KEYS = (
 
 #: 探几次拉黑。3 次是原来的数，只是把「什么时候才算一次」收到了最窄。
 PRIVACY_BLACKLIST_HITS = 3
+#: 探隐私的滚动窗口（天）。过了窗口，旧账不再计数。
+PRIVACY_WINDOW_DAYS = 45
 
 
 def asks_privacy(text: str, at: bool = False) -> bool:
@@ -200,6 +202,8 @@ KEEP_IMPORTANT = 0.8
 PRIVATE_CANDIDATE = 0.5
 
 FRIEND_MIN_COUNT = 20
+#: 失约多久之内算数（过期不再堵升格）。旧记录没有时间戳，仍按有失约处理。
+BREACH_MEMORY_DAYS = 14
 FRIEND_MIN_DAYS = 3
 
 #: 人格正文一律过一遍占位符替换：名字与号从 config/qq.local.json 注入，
@@ -616,7 +620,11 @@ class Trust:
             return False
         if len(rec.get("days") or []) < FRIEND_MIN_DAYS:
             return False
-        if int(rec.get("breach", 0)) > 0:       # 失约过 → 不升
+        # 失约只拦近期（2026-12-08）：14 天前的旧账不该一直压着，
+        # 否则一次「晚点发你」就永久没朋友当。老账仍在 deltas 里影响分数。
+        _recent = [t for t in (rec.get("breach_ts") or [])
+                   if time.time() - float(t) < BREACH_MEMORY_DAYS * 86400]
+        if _recent or (int(rec.get("breach", 0)) > 0 and not rec.get("breach_ts")):
             return False
         if int(rec.get("privacy_hits", 0)) > 0:  # 探过隐私 → 不升
             return False
@@ -757,9 +765,17 @@ class Trust:
 
 
     def bump_privacy(self, qq: str, reason: str = ""):
-        """有人探隐私：降信任，累计 3 次拉黑（立即生效）。"""
+        """有人探隐私：降信任，窗口内满 3 次拉黑（立即生效）。
+
+        2026-12-08 复核：终身累计会把隔几年的三次轻微误判也算满。
+        改成滚动窗口，老账过期不再算，自己解得开。
+        """
         rec = self.get(qq)
-        rec["privacy_hits"] = int(rec.get("privacy_hits", 0)) + 1
+        now = time.time()
+        ts = [t for t in (list(rec.get("privacy_ts") or []) + [now])
+              if now - float(t) < PRIVACY_WINDOW_DAYS * 86400]
+        rec["privacy_ts"] = ts[-20:]
+        rec["privacy_hits"] = len(ts)
         # 探隐私是行为偏差，按 δ_norm = 1 记一轮，交给 trust_math 算
         self._push(rec, 1.0, 1.0)
         self._recompute(rec)

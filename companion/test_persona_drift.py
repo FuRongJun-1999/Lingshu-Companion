@@ -1361,3 +1361,35 @@ def test_blacklist_carries_evidence_and_caps_at_two(tmp_path):
     assert "def blacklist(self, qq: str, reason: str, evidence: str = \"\")" in src
     assert "# 凭据：" in src
     assert '[:2]' in src
+
+
+def test_old_breach_expires_but_fresh_blocks(tmp_path):
+    """失约只拦 14 天内；旧账不该永久堵死升格（2026-12-08）。"""
+    import time as _t
+    t = q.Trust(tmp_path / "t.json", type("M", (), {"write": lambda self, **kw: {"ok": True}, "root": str(tmp_path)})())
+    for _ in range(q.FRIEND_MIN_COUNT):
+        t.touch("555", "某人")
+    t.get("555")["days"] = ["2026-12-01", "2026-12-02", "2026-12-03"]
+    assert t.promote_if_ready("555")
+    t.note_breach("555", "晚点发你")
+    assert not t.promote_if_ready("555"), "刚失约不该升"
+    t.get("555")["breach_ts"] = [_t.time() - (q.BREACH_MEMORY_DAYS + 1) * 86400]
+    assert t.promote_if_ready("555"), "过期失约不该再拦"
+    t.get("555").pop("breach_ts")
+    assert not t.promote_if_ready("555"), "老记录没时间戳仍按有失约算"
+
+
+def test_privacy_hits_expire_within_window(tmp_path):
+    """探隐私按 45 天滚动窗口计数：老账过期不算，窗口内满三次拉黑（2026-12-08）。"""
+    import time as _t
+    t = q.Trust(tmp_path / "t.json", type("M", (), {"write": lambda self, **kw: {"ok": True}, "root": str(tmp_path)})())
+    t.touch("888", "某人")
+    rec = t.get("888")
+    rec["privacy_hits"] = 2
+    rec["privacy_ts"] = [_t.time() - (q.PRIVACY_WINDOW_DAYS + 1) * 86400] * 2
+    assert t.bump_privacy("888", "老婆") == "hit_1", "过期旧账不该再算"
+    t2 = q.Trust(tmp_path / "u.json", type("M", (), {"write": lambda self, **kw: {"ok": True}, "root": str(tmp_path)})())
+    t2.touch("999", "x")
+    for _ in range(3):
+        t2.bump_privacy("999", "老婆")
+    assert t2.get("999").get("state") == "blacklisted"
