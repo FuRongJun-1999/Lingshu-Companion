@@ -1353,3 +1353,11 @@ def test_parallel_events_close_one_at_a_time():
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     assert "归属不明时不该自动关" in src
     assert "open_events(str(ev[\"qq\"]))" in src
+
+
+def test_blacklist_carries_evidence_and_caps_at_two(tmp_path):
+    """拉黑要留凭据，一次最多两个（2026-12-08：原来无上限、无凭据、无人工）。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "def blacklist(self, qq: str, reason: str, evidence: str = \"\")" in src
+    assert "# 凭据：" in src
+    assert '[:2]' in src

@@ -309,7 +309,8 @@ class Memory:
         return self._err
 
     def write(self, node_id: str, content: str, tags, importance=None,
-              role: str = "user", layer: str = "contextual") -> dict:
+              role: str = "user", layer: str = "contextual",
+              evidence: str = "") -> dict:
         """经闸门写一条记忆，返回裁决结果。
 
         importance=None 时不传 hint，由引擎启发式算分（新意+来源+信息量）；
@@ -319,7 +320,7 @@ class Memory:
         cg = self.cg()
         if cg is None:
             return {"ok": False, "verdict": "", "error": self._err or "库不可用"}
-        kw = {"tags": list(tags), "verification_basis": "data",
+        kw = {"tags": list(tags), "verification_basis": (evidence or "data"),
               "session": SESSION, "role": role}
         if importance is not None:
             kw["importance_hint"] = float(importance)
@@ -736,7 +737,7 @@ class Trust:
         except Exception as e:
             log("人物树", "枝索引异常 " + type(e).__name__ + ": " + str(e)[:120])
 
-    def blacklist(self, qq: str, reason: str):
+    def blacklist(self, qq: str, reason: str, evidence: str = ""):
         rec = self.get(qq)
         rec["state"] = "blacklisted"
         rec["score"] = 0.0
@@ -749,7 +750,9 @@ class Trust:
                      "# 子功能：理由 " + reason + "\n"
                      "# 执行：收到消息先查黑名单，命中即丢弃\n"
                      "# 验证方式：黑名单命中计数\n"
-                     "# 不适用条件：无"),
+                     "# 不适用条件：无"
+                      + ("\n# 凭据：" + evidence[:200] if evidence else "")),
+            evidence=evidence,
             tags=["qq", "blacklist"], )
 
 
@@ -2482,10 +2485,12 @@ class Companion:
                 # 就拿「当初定义他那句」去判闭合，事件刚开就被自己关掉。
                 self.last_said.pop(q, None)
 
-        for item in (data.get("blacklist") or []):
+        # 一次最多拉黑 2 人（2026-12-08：原来无上限、无人工）
+        for item in list(data.get("blacklist") or [])[:2]:
             q = str((item or {}).get("qq") or "").strip()
             if q and q != OWNER_QQ:
-                self.trust.blacklist(q, str((item or {}).get("why") or "")[:120])
+                self.trust.blacklist(q, str((item or {}).get("why") or "")[:120],
+                                     evidence=str((item or {}).get("why") or "")[:120])
                 log("拉黑", q + " 立即生效")
 
         reply = data.get("reply")
