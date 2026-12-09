@@ -1481,13 +1481,32 @@ def finalize_reply(text: str, keep_nl: bool = False) -> str:
         t, _n = _pat.subn(_repl, t)
         if _n:
             log("措辞", "改写 " + str(_n) + " 处 → " + _repl)
-    while not keep_nl and t and t[-1] in _TRAIL_PUNCT:
+    while t and t[-1] in _TRAIL_PUNCT:
         t = t[:-1].rstrip()
+    if keep_nl:
+        # 每条消息各自去尾标点（规矩 2 对每一条都成立），不是只对最后一条
+        t = chr(10).join(x.rstrip(_TRAIL_PUNCT + " ") for x in t.splitlines())
     return t
 
 
 #: 句末标点。群里回话只留第一句，多的砍掉（2026-12-09 使用者定）。
 _SENT_END = "。！？!?；;"
+
+
+def split_sentences(text: str) -> list:
+    """一句话一条消息（2026-12-09 使用者定）：两句就拆成两条，不是硬截。"""
+    out = []
+    for line in (text or "").splitlines():
+        buf = ""
+        for ch in line:
+            buf += ch
+            if ch in _SENT_END:
+                if buf.strip(" " + _SENT_END):
+                    out.append(buf.strip())
+                buf = ""
+        if buf.strip():
+            out.append(buf.strip())
+    return [x for x in (y.strip(_SENT_END + " ") for y in out) if x]
 
 
 def first_sentence(text: str) -> str:
@@ -2298,10 +2317,16 @@ class Companion:
                     return "voice"
             except Exception as e:
                 log("语音失败", type(e).__name__ + ": " + str(e)[:80])
-        if group:
-            await self.bot.send_group(group, text, reply_to=reply_to)
-        else:
-            await self.bot.send_private(private, text, reply_to=reply_to)
+        # 一句话一条消息（2026-12-09 使用者定）：她换行写几条就发几条，
+        # 不是挤在一条里。语音分支不拆，TTS 会自己按换行断。
+        outs = split_sentences(text) or [""]
+        for _n, _piece in enumerate(outs):
+            if group:
+                await self.bot.send_group(group, _piece, reply_to=reply_to)
+            else:
+                await self.bot.send_private(private, _piece, reply_to=reply_to)
+            if _n + 1 < len(outs):
+                await asyncio.sleep(0.6)   # 连发太快会被协议端并成一条
         return "text"
 
 
@@ -2370,7 +2395,7 @@ class Companion:
                 self.stats["errors"] = self.stats.get("errors", 0) + 1
                 log("LLM失败", raw[:140])
                 return None
-            cand = finalize_reply(raw[:cap * 3], keep_nl=long)
+            cand = finalize_reply(raw[:cap * 3], keep_nl=(long or bool(conv)))
             if not cand:
                 return None
             cand = unwrap_json_reply(cand)
@@ -2529,7 +2554,10 @@ class Companion:
                  + "\n\n直接回他一句。"
                  # 2026-12-09 使用者原话：一句回话只说一件事，以自己的感受说，
                  # 只说一句话，不多说。
-                 "一句回话只说一件事，用自己的感受说，只说一句话，不多说。")
+                 # 2026-12-09 使用者：不硬截。一句话就是一条消息，两句话就是两条消息。
+                 "一句话就是一条消息，两句话就是两条消息。"
+                 "一件事能一句说完就一句说完；说不完另起一条，两条之间用回车分开。"
+                 "一次最多三条，每条都要短。")
         _mw = self.mood.word() if getattr(self, "mood", None) else ""
         if _mw:
             user += chr(10) + _mw
@@ -2540,8 +2568,6 @@ class Companion:
             self.stats["blocked"] = self.stats.get("blocked", 0) + 1
             return
         # 引用被回的那条（2026-12-09）：群里人一多，不引就不知道在回谁
-        if not wants_long(text):           # 要长文的例外，别把开头一句当全文
-            reply = first_sentence(reply)
         await self.deliver(reply, group=g, reply_to=item.get("mid"))
         self.history.add(conv, text, reply)
         await self.maybe_compress(conv)
@@ -2596,7 +2622,7 @@ class Companion:
                  # 不是给整段写评语——所以明确要求点住具体那个点。
                  "reply 要接住某一个具体的点（谁说了什么、哪个词好玩），"
                  "不要总结这一批在聊什么，summary 已经总结了，reply 别再说一遍。"
-                 "reply 也一样：一句只说一件事，用自己的感受说，只说一句，不多说。"
+                 "reply 也一样：一句话一条消息，说不完就换行再写一条，最多三条。"
                 '"friend":[{"qq":"号","why":"为什么值得长期记"}],'
                  '"selfclaims":[{"qq":"号","what":"他替我下的定义或改的说法","agree":"true 或 false"}],\n'
                  "selfclaims 只收「他替我定义我是谁、喜欢什么、算不算猫、该叫什么、"
@@ -2717,7 +2743,6 @@ class Companion:
             return
         reply = cand
         # 主动接话也引用：她说的是这一句，不是整批（2026-12-09）
-        reply = first_sentence(reply)     # 群里只说一句
         await self.deliver(reply, group=g,
                            reply_to=(kept[-1].get("mid") if kept else None))
         await self.maybe_compress(conv)

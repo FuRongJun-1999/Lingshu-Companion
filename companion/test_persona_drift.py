@@ -1558,11 +1558,21 @@ def test_reply_targets_are_wired():
     assert '"mid": ev.get("message_id")' in inspect.getsource(q.Companion.on_event)
 
 
-def test_group_reply_keeps_one_sentence():
-    """群里只说一句：提示词不够就硬截（2026-12-09 使用者定）。"""
-    assert q.first_sentence("分层存，一份原话一份摘要。后面还有一句。") == "分层存，一份原话一份摘要"
-    assert q.first_sentence("就一句") == "就一句"
-    assert q.first_sentence("真的？后面还有") == "真的"
+def test_group_reply_splits_into_messages():
+    """一句话一条消息：她换行写几条就发几条，不硬截（2026-12-09 使用者定）。"""
+    sent = []
+    class B:
+        async def send_group(self, g, t, reply_to=None):
+            sent.append(t)
+    c = object.__new__(q.Companion)
+    c.bot = B()
+    asyncio.run(c.deliver("第一句\n第二句。第三句", group="1", reply_to=7))
+    assert sent == ["第一句", "第二句", "第三句"], "换行和句号都要拆成两条消息"
+    assert q.split_sentences("带逗号，还是一句") == ["带逗号，还是一句"], "逗号不算断句"
+
+
+def test_prompt_teaches_one_sentence_per_message():
     import inspect
-    assert "first_sentence(reply)" in inspect.getsource(q.Companion.handle_at)
-    assert "first_sentence(reply)" in inspect.getsource(q.Companion.handle_group)
+    src = inspect.getsource(q.Companion.handle_at)
+    assert "一句话就是一条消息" in src
+    assert "说不完另起一条" in src
