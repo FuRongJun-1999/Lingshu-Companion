@@ -1274,8 +1274,8 @@ def build_system(soul: Soul, extra: str = "", limit: int = REPLY_MAX_CHARS) -> s
         parts.append(extra)
     if limit > REPLY_MAX_CHARS:
         parts.append("## 输出要求\n他在让你写东西，这次放得开：可以分段、可以有换行，"
-                     "写到把事说完为止，别为凑字数水。不加前缀、不解释、不用列表、"
-                     "不写「作为AI」，标题和作者名都不要。")
+                     "别两百字就收。这是创作，不是回话：该有段落，也有停顿和具体的东西，"
+                     "不加前缀、不解释、不用列表、不写「作为AI」，标题和作者名都不要。")
     else:
         parts.append("## 输出要求\n只说你要说的话，上限 "
                      + str(limit) +
@@ -1466,18 +1466,22 @@ def fmt_mem(items, trust=None, audience: str = "group") -> str:
 _TRAIL_PUNCT = "。．.!！?？…~～，,、；;：: 　"
 
 
-def finalize_reply(text: str) -> str:
+def finalize_reply(text: str, keep_nl: bool = False) -> str:
     """一句话收尾：压平换行与多余空白，再去掉结尾标点（使用者规矩 2）。
 
     口头习惯在这里做确定性改写（见 VOICE_SUBSTITUTIONS）：它比打回可靠——
     打回三次就不发了，为一个词丢掉整条消息，代价不对等。
     """
-    t = re.sub(r"\s+", " ", (text or "")).strip()
+    # 创作档留换行（2026-12-09）：压平了就没有行文，只剩一大坨
+    t = (re.sub(r"[ \t]+", " ", (text or "")).strip() if keep_nl
+         else re.sub(r"\s+", " ", (text or "")).strip())
+    if keep_nl:
+        t = re.sub(r"\n{3,}", "\n\n", t)
     for _pat, _repl in VOICE_SUBSTITUTIONS:
         t, _n = _pat.subn(_repl, t)
         if _n:
             log("措辞", "改写 " + str(_n) + " 处 → " + _repl)
-    while t and t[-1] in _TRAIL_PUNCT:
+    while not keep_nl and t and t[-1] in _TRAIL_PUNCT:
         t = t[:-1].rstrip()
     return t
 
@@ -2353,7 +2357,7 @@ class Companion:
                 self.stats["errors"] = self.stats.get("errors", 0) + 1
                 log("LLM失败", raw[:140])
                 return None
-            cand = finalize_reply(raw[:cap * 3])
+            cand = finalize_reply(raw[:cap * 3], keep_nl=long)
             if not cand:
                 return None
             cand = unwrap_json_reply(cand)
@@ -2509,7 +2513,9 @@ class Companion:
                             hist] if p))
         user = ("## 有人在群里 @ 你\n"
                 + item.get("nick") + "(" + item.get("qq") + "): " + text
-                + "\n\n直接回他一句。")
+                 + "\n\n直接回他一句。"
+                  # 2026-12-09：她老在群里发长评。一条只说一件事，
+                  "别把几件事串成一句，别超 40 字。")
         _mw = self.mood.word() if getattr(self, "mood", None) else ""
         if _mw:
             user += chr(10) + _mw
@@ -2574,6 +2580,7 @@ class Companion:
                  # 不是给整段写评语——所以明确要求点住具体那个点。
                  "reply 要接住某一个具体的点（谁说了什么、哪个词好玩），"
                  "不要总结这一批在聊什么，summary 已经总结了，reply 别再说一遍。"
+                 "reply 别超 40 字，一条只说一件事。"
                 '"friend":[{"qq":"号","why":"为什么值得长期记"}],'
                  '"selfclaims":[{"qq":"号","what":"他替我下的定义或改的说法","agree":"true 或 false"}],\n'
                  "selfclaims 只收「他替我定义我是谁、喜欢什么、算不算猫、该叫什么、"
