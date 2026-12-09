@@ -117,7 +117,10 @@ PROVIDER["model"] = str((_CFG.get("llm") or {}).get("model") or PROVIDER["model"
 #: 思考档：none / low / medium / high。低档够用，且不至于把正文挤空。
 LLM_EFFORT = str((_CFG.get("llm") or {}).get("reasoningEffort") or "low").strip().lower()
 
-GROUP_WINDOW = 10          # 满 10 条整理一次
+GROUP_WINDOW = 10
+#: 每天几点写日记（睡前一页，她自己写）。不足轮数不写。
+DIARY_AT = "23:30"
+DIARY_MIN_LINES = 3          # 满 10 条整理一次
 PENDING_WINDOW = 900        # 对外偏差给的改正时间（秒），过了没改才沉到信任
 EVENT_TTL = 86400           # 人格事件挂一天，追不动才放
 GROUP_CTX_RECENT = 4
@@ -2022,6 +2025,69 @@ class Companion:
         await self.maybe_compress(conv)
         log("私聊", nick + " → " + reply[:40])
 
+    def _diary_lines(self, day: str) -> list:
+        """取当天的私聊原话（qq_private.jsonl 按天切）。"""
+        out = []
+        try:
+            p = DATA_DIR / "qq_private.jsonl"
+            if not p.exists():
+                return out
+            with open(p, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                    except Exception:
+                        continue
+                    if time.strftime("%Y-%m-%d", time.localtime(r.get("ts", 0))) == day:
+                        out.append(r)
+        except Exception:
+            pass
+        return out
+
+    async def write_diary(self, day: str = "") -> str:
+        """每天一页，她自己写（2026-12-09 使用者定）。
+
+        与流水账的分工：流水记「说了什么」，这一页只记「她这头怎么过的」。
+        所以输入给原话，但要求她别复述。少于 DIARY_MIN_LINES 轮就不写，
+        免得为了凑一篇把「在吗」「嗯」写成一段。
+        """
+        day = day or time.strftime("%Y-%m-%d")
+        nid = "qq_diary_" + day.replace("-", "")
+        if self.mem.exists(nid):
+            return "exists"
+        rows = self._diary_lines(day)
+        if len(rows) < DIARY_MIN_LINES:
+            log("日记", day + " 只 " + str(len(rows)) + " 轮，不写")
+            return "short"
+        lines = "\n".join("他：" + str(r.get("him"))[:60] + "／我：" + str(r.get("her"))[:60]
+                          for r in rows[-40:])
+        prompt = ("夜里了。把今天写一页，只写你自己这头：今天你做了点什么、哪句卡住了、"
+                  "哪会儿想别的去了。不要复述他说了什么，也不要写成汇报。"
+                  "像给自己看的那样，短，两三句就够。不加标题、不用列表。\n\n" + lines)
+        raw = self.llm.chat(build_system(self.soul, "", REPLY_MAX_CHARS), prompt, max_tokens=8000)
+        if raw.startswith("__ERR__"):
+            log("日记", day + " 模型失败 " + raw[:80])
+            return "error"
+        body = raw.strip()
+        if len(body) < 10:
+            log("日记", day + " 太短，不写")
+            return "short"
+        res = self.mem.write_index(
+            node_id=nid,
+            content=("# 功能名：日记 · " + day + "\n"
+                     "# 生效条件：问「昨天」「前几天你怎么想」时；她自己回头看时\n"
+                     "# 子功能：" + body.replace("\n", " ")[:300] + "\n"
+                     "# 执行：当天私聊原话 " + str(len(rows)) + " 轮，她写于睡前\n"
+                     "# 验证方式：已落库，正文在节点里\n"
+                     "# 不适用条件：私聊不满 " + str(DIARY_MIN_LINES) + " 轮的日子没有；别人的事不写进这一页"),
+            tags=["qq", "diary", "日记"])
+        if not res.get("ok"):
+            log("日记", day + " 落库失败 " + str(res.get("verdict") or res.get("error"))[:60])
+            return "error"
+        log("日记", day + " 写完 " + str(len(body)) + " 字")
+        return "written"
+
+
     def note_dialog(self, g: str, m: dict) -> None:
         """群对话落底（2026-12-05）：一句一条，原文不改，能检索。
 
@@ -3110,6 +3176,18 @@ async def heartbeat(c):
                s.get("drop_private", 0), len(c.at_queue)))
 
 
+async def diary_worker(c):
+    """到点写当天那一页；一天只写一次，写不写得成都等明天。"""
+    while True:
+        await asyncio.sleep(600)
+        try:
+            if time.strftime("%H:%M") < DIARY_AT:
+                continue
+            await c.write_diary()
+        except Exception as e:
+            log("日记", "worker " + type(e).__name__ + ": " + str(e)[:100])
+
+
 async def at_worker(c):
     """@ 待回复队列：睡着不动，醒着逐条回。与 10 条批次完全分开。"""
     while True:
@@ -3213,6 +3291,7 @@ async def main():
         + "；当前 " + ("醒着" if is_awake() else "睡着"))
     asyncio.create_task(heartbeat(c))
     asyncio.create_task(at_worker(c))
+    asyncio.create_task(diary_worker(c))
     asyncio.create_task(event_worker(c))
     asyncio.create_task(sleep_worker(c))
     asyncio.create_task(bucket_worker(c))

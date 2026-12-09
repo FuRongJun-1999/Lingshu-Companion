@@ -1493,3 +1493,43 @@ def test_speak_does_not_reuse_last_for_judged_record():
     assert "_jrec" in src
     assert "_last = (getattr" not in src, "_last 只该存候选"
     assert "_last = cand" in src
+
+
+def test_diary_written_once_from_private_lines(tmp_path, monkeypatch):
+    """每天一页，她自己写；一天只写一次，轮数不够不硬写（2026-12-09 使用者定）。"""
+    import json as _j, time as _t
+    monkeypatch.setattr(q, "DATA_DIR", tmp_path)
+    class M:
+        root = str(tmp_path); got = {}
+        def exists(self, n): return False
+        def write_index(self, **kw): M.got = kw; return {"ok": True}
+    c = object.__new__(q.Companion)
+    c.mem = M()
+    c.soul = type("S", (), {"text": staticmethod(lambda: "x")})
+    c.llm = type("L", (), {"chat": staticmethod(lambda s, p, **k: "今天把桥修到一半，撞了三次车，夜里反倒写得下去。")})
+    day = _t.strftime("%Y-%m-%d")
+    with open(tmp_path / "qq_private.jsonl", "a", encoding="utf-8") as f:
+        for i in range(4):
+            f.write(_j.dumps({"ts": _t.time(), "qq": "1", "him": "在吗", "her": "在"}, ensure_ascii=False) + chr(10))
+    assert asyncio.run(c.write_diary(day)) == "written"
+    assert M.got.get("node_id") == "qq_diary_" + day.replace("-", "")
+    assert "diary" in (M.got.get("tags") or [])
+    c.mem.exists = lambda n: True
+    assert asyncio.run(c.write_diary(day)) == "exists", "一天只写一次"
+
+
+def test_diary_skips_thin_days(tmp_path, monkeypatch):
+    import json as _j, time as _t
+    monkeypatch.setattr(q, "DATA_DIR", tmp_path)
+    class M:
+        root = str(tmp_path)
+        def exists(self, n): return False
+        def write_index(self, **kw): raise AssertionError("不该落库")
+    c = object.__new__(q.Companion)
+    c.mem = M()
+    c.soul = type("S", (), {"text": staticmethod(lambda: "x")})
+    c.llm = type("L", (), {"chat": staticmethod(lambda s, p, **k: "短")})
+    day = _t.strftime("%Y-%m-%d")
+    with open(tmp_path / "qq_private.jsonl", "a", encoding="utf-8") as f:
+        f.write(_j.dumps({"ts": _t.time(), "qq": "1", "him": "在吗", "her": "在"}, ensure_ascii=False) + chr(10))
+    assert asyncio.run(c.write_diary(day)) == "short"
