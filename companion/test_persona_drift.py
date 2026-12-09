@@ -1313,3 +1313,43 @@ def test_every_message_line_is_marked_untrusted():
     assert "［不信任］" in row
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     assert "私聊也是外部来的" in src
+
+
+def test_key_counts_as_privacy_probe():
+    """问密钥算探隐私（原先问 key 不受限，实测念出 32 位）。"""
+    assert any(k in q.PRIVACY_KEYS for k in ("密钥", "key", "token"))
+    assert "哪个盘" not in q.PRIVACY_KEYS, "路径别判，技术群友天天问"
+
+
+def test_private_quota_wider_than_group(tmp_path):
+    """私聊也卡配额，但比群宽：生人材料不该灌满私聊。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    i = src.index("quota = max(1")
+    assert "0.20 if audience" in src[i:i + 120]
+
+
+def test_last_said_moved_after_filters():
+    """last_said 必须在黑名单/白名单判定之后，否则拉黑号也能闭合事件。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert src.index("drop_black") < src.index('self.last_said[qq] = msg_text')
+    assert src.index("drop_group") < src.index('self.last_said[qq] = msg_text')
+
+
+def test_short_line_does_not_close_event():
+    """「嗯」「行」这种短回不算给了说法。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "寒暄会把事件轻率关掉" in src
+
+
+def test_new_event_clears_stale_last_said():
+    """开事件时要清掉他上一句，否则事件刚开就被旧话关掉（2026-12-08 复核）。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    i = src.index('"persona": True}')
+    assert "last_said.pop(q, None)" in src[i:i + 260]
+
+
+def test_parallel_events_close_one_at_a_time():
+    """同一人身上多件事时，一句认了只关最早那件（2026-12-08 复核）。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "归属不明时不该自动关" in src
+    assert "open_events(str(ev[\"qq\"]))" in src

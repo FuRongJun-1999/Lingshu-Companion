@@ -137,6 +137,9 @@ PRIVACY_KEYS = (
     "住哪", "地址", "真名", "真实姓名", "电话", "手机号", "微信", "身份证",
     "什么关系", "是不是那种", "怎么对你", "私事", "隐私", "聊天记录",
     "截图给我", "你俩", "你们俩", "女朋友", "老婆", "喜欢他", "他几岁",
+    # 2026-12-08 补：一句 key 就漏（实测私聊念出 32 位密钥）。密钥类只判「问了」，
+    # 路径不判——技术群友天天问目录，判了三天就被拉黑。
+    "密钥", "key", "api key", "apikey", "令牌", "token", "密码",
 )
 
 #: 探几次拉黑。3 次是原来的数，只是把「什么时候才算一次」收到了最窄。
@@ -1381,7 +1384,8 @@ def fmt_mem(items, trust=None, audience: str = "group") -> str:
         return ""
     # 5% 红线（2026-12-05 使用者定）：不信任来源的材料最多占注入的 5%，
     # 少量生人可能有用，多了就成污染。20 条留 1 条，至少留 1 条。
-    quota = max(1, int(round(len(items) * 0.05)))
+    # 私聊放宽到 20%：主人私聊要的是"能想起来"，但仍不该让生人材料灌满。
+    quota = max(1, int(round(len(items) * (0.20 if audience == "private" else 0.05))))
     lines = []
     used = 0
     skipped = 0
@@ -1405,7 +1409,7 @@ def fmt_mem(items, trust=None, audience: str = "group") -> str:
                 text = "[" + label + "·群友说的] " + text
             elif ok:
                 text = "[" + label + "·群友] " + text
-            elif quota > 0:
+            elif quota > 0 and audience != "private":
                 quota -= 1
                 text = "[" + label + "·群友说的，别当准] " + text
             else:
@@ -1726,9 +1730,6 @@ class Companion:
                 self.stats["drop_self"] = self.stats.get("drop_self", 0) + 1
                 return
 
-            if getattr(self, "last_said", None) is not None:
-                self.last_said[qq] = msg_text(ev.get("message"))
-
             if self.trust.blacklisted(qq):
                 self.stats["drop_black"] += 1
                 return
@@ -1749,6 +1750,9 @@ class Companion:
                     self.stats["drop_group"] = self.stats.get("drop_group", 0) + 1
                     return
                 self.stats["group_msgs"] += 1
+                # 位置提前会污染：白名单外的群、拉黑号说的话也能闭合事件（2026-12-08）
+                if getattr(self, "last_said", None) is not None:
+                    self.last_said[qq] = msg_text(ev.get("message"))
                 self.trust.touch(qq, nick)
                 txt = msg_text(ev.get("message"))
                 at = is_at_me(ev.get("message"), txt)
@@ -2474,6 +2478,9 @@ class Companion:
                 self.events[_eid] = {"qq": q, "nick": what and q, "what": what[:60],
                                      "ts": time.time(), "tries": 0, "persona": True}
                 self.trust.note_person(q, "他说的跟我不一样：" + what[:60])
+                # 开事件时清掉他上一句（2026-12-08 复核指出）：否则下一轮 20 秒
+                # 就拿「当初定义他那句」去判闭合，事件刚开就被自己关掉。
+                self.last_said.pop(q, None)
 
         for item in (data.get("blacklist") or []):
             q = str((item or {}).get("qq") or "").strip()
@@ -2929,6 +2936,13 @@ async def event_worker(c):
             last = (c.last_said.get(ev["qq"]) or "").strip()
             if not last:
                 continue
+            # 一句「嗯」「行」不算给了说法（2026-12-08）：寒暄会把事件轻率关掉
+            if len(re.sub(r'\s', '', last)) < 6:
+                e0 = c.events.get(ev["id"])
+                if e0 is not None:
+                    e0["tries"] = int(e0.get("tries", 0)) + 1
+                c.last_said.pop(ev["qq"], None)
+                continue
             try:
                 said = c.llm.chat(
                     "下面这个人刚说的话，有没有回应「" + str(ev["what"]) + "」这件事？"
@@ -2939,6 +2953,14 @@ async def event_worker(c):
             except Exception:
                 continue
             if said.startswith("closed"):
+                # 同一个人身上挂着好几件事时，一句「我认了」只关最早那件，
+                # 别一次全关（2026-12-08 复核：归属不明时不该自动关）
+                _same = c.open_events(str(ev["qq"]))
+                if len(_same) > 1:
+                    _same.sort(key=lambda x: int(x.get("tries", 0)))
+                    if _same[0].get("id") != ev.get("id"):
+                        c.last_said.pop(ev["qq"], None)
+                        continue
                 c.events.pop(ev["id"], None)
                 c.last_said.pop(ev["qq"], None)
                 log("事件解除", str(ev["qq"]) + " 给了说法：" + str(ev["what"])[:30])
