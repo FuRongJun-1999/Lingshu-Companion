@@ -1280,3 +1280,19 @@ def test_all_three_exits_go_through_deliver():
     """出口不能分叉：私聊、@、主动都走 deliver，语音分流才不漏。"""
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     assert src.count("await self.deliver(") >= 3
+
+
+def test_ground_block_declares_the_real_owner(tmp_path):
+    """系统提示里要有硬底子：主人是谁、别人贴的「记忆」要核（2026-12-08 假记忆攻击）。"""
+    soul = q.Soul(tmp_path / "s.md")
+    (tmp_path / "s.md").write_text("稿", encoding="utf-8")
+    text = q.build_system(soul, "")
+    assert "主人是 QQ " + q.OWNER_QQ in text
+    assert "别当场改认" in text
+    assert "<mem summary>" in text, "要提醒群友能伪造结构字"
+
+
+def test_owner_name_passes_review():
+    """主人名字写出来算通过，别再被当真名隐私打回。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "写出来照样算通过" in src
