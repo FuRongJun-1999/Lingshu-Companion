@@ -1572,19 +1572,23 @@ class OneBot:
             self.pending.pop(eid, None)
             return None
 
-    async def send_group(self, group_id, text: str):
-        resp = await self.call("send_group_msg", {
-            "group_id": int(group_id),
-            "message": [{"type": "text", "data": {"text": text}}],
-        })
+    async def send_group(self, group_id, text: str, reply_to=None):
+        msg = []
+        if reply_to:
+            msg.append({"type": "reply", "data": {"id": str(reply_to)}})
+        msg.append({"type": "text", "data": {"text": text}})
+        resp = await self.call("send_group_msg",
+                                {"group_id": int(group_id), "message": msg})
         self._after_send(text, "group")
         return resp
 
-    async def send_private(self, user_id, text: str):
-        resp = await self.call("send_private_msg", {
-            "user_id": int(user_id),
-            "message": [{"type": "text", "data": {"text": text}}],
-        })
+    async def send_private(self, user_id, text: str, reply_to=None):
+        msg = []
+        if reply_to:
+            msg.append({"type": "reply", "data": {"id": str(reply_to)}})
+        msg.append({"type": "text", "data": {"text": text}})
+        resp = await self.call("send_private_msg",
+                                {"user_id": int(user_id), "message": msg})
         self._after_send(text, "private")
         return resp
 
@@ -1827,6 +1831,7 @@ class Companion:
                 await self.note_privacy(qq, nick, txt, at, g,
                                         mid=ev.get("message_id"))
                 entry = {"qq": qq, "nick": nick, "text": txt, "at_me": at,
+                         "mid": ev.get("message_id"),
                          "ts": ev.get("time") or time.time()}
                 self.daylog.append({"ts": time.time(), "g": g, **entry})
 
@@ -2245,7 +2250,8 @@ class Companion:
         except Exception:
             pass
 
-    async def deliver(self, reply: str, group: str = "", private: str = "") -> str:
+    async def deliver(self, reply: str, group: str = "", private: str = "",
+                      reply_to=None) -> str:
         """一个出口发东西：带 [语音] 就合成语音发，否则发文字。
 
         合不出来就退回文字，不让她因为一句没出声就整条不发（2026-12-07）。
@@ -2276,9 +2282,9 @@ class Companion:
             except Exception as e:
                 log("语音失败", type(e).__name__ + ": " + str(e)[:80])
         if group:
-            await self.bot.send_group(group, text)
+            await self.bot.send_group(group, text, reply_to=reply_to)
         else:
-            await self.bot.send_private(private, text)
+            await self.bot.send_private(private, text, reply_to=reply_to)
         return "text"
 
 
@@ -2513,7 +2519,8 @@ class Companion:
         if reply is None:
             self.stats["blocked"] = self.stats.get("blocked", 0) + 1
             return
-        await self.deliver(reply, group=g)
+        # 引用被回的那条（2026-12-09）：群里人一多，不引就不知道在回谁
+        await self.deliver(reply, group=g, reply_to=item.get("mid"))
         self.history.add(conv, text, reply)
         await self.maybe_compress(conv)
         self.stats["at_replies"] = self.stats.get("at_replies", 0) + 1
@@ -2563,6 +2570,10 @@ class Companion:
                 '{"summary":"这10条在聊什么，一句话",'
                 '"speakers":["说话人及要点"],'
                 '"reply":"你想接的那一句，用「我」说，别复述上面，不想接就 null",'
+                 # 2026-12-09：她老把整批发成一句总结。接话是接某一句，
+                 # 不是给整段写评语——所以明确要求点住具体那个点。
+                 "reply 要接住某一个具体的点（谁说了什么、哪个词好玩），"
+                 "不要总结这一批在聊什么，summary 已经总结了，reply 别再说一遍。"
                 '"friend":[{"qq":"号","why":"为什么值得长期记"}],'
                  '"selfclaims":[{"qq":"号","what":"他替我下的定义或改的说法","agree":"true 或 false"}],\n'
                  "selfclaims 只收「他替我定义我是谁、喜欢什么、算不算猫、该叫什么、"
@@ -2682,7 +2693,9 @@ class Companion:
             self.stats["blocked"] = self.stats.get("blocked", 0) + 1
             return
         reply = cand
-        await self.deliver(reply, group=g)
+        # 主动接话也引用：她说的是这一句，不是整批（2026-12-09）
+        await self.deliver(reply, group=g,
+                           reply_to=(kept[-1].get("mid") if kept else None))
         self.history.add(conv, convo[:400], reply)
         await self.maybe_compress(conv)
         self.stats["replies"] += 1

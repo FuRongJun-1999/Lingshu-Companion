@@ -1533,3 +1533,26 @@ def test_diary_skips_thin_days(tmp_path, monkeypatch):
     with open(tmp_path / "qq_private.jsonl", "a", encoding="utf-8") as f:
         f.write(_j.dumps({"ts": _t.time(), "qq": "1", "him": "在吗", "her": "在"}, ensure_ascii=False) + chr(10))
     assert asyncio.run(c.write_diary(day)) == "short"
+
+
+def test_send_carries_reply_segment():
+    """引用被回的那条：有 mid 才带 reply 段，没有就不带（2026-12-09）。"""
+    sent = []
+    class B:
+        async def call(self, act, params):
+            sent.append(params); return {"status": "ok"}
+    b = object.__new__(q.OneBot)
+    b.call = B.call.__get__(b)
+    b._after_send = lambda t, k: None
+    asyncio.run(q.OneBot.send_group(b, "1", "回你", reply_to=999))
+    assert sent[-1]["message"][0] == {"type": "reply", "data": {"id": "999"}}
+    asyncio.run(q.OneBot.send_group(b, "1", "不带"))
+    assert sent[-1]["message"] == [{"type": "text", "data": {"text": "不带"}}]
+
+
+def test_reply_targets_are_wired():
+    """@ 回与主动接话都要把被回那条的 mid 传下去。"""
+    import inspect
+    assert 'reply_to=item.get("mid")' in inspect.getsource(q.Companion.handle_at)
+    assert 'kept[-1].get("mid")' in inspect.getsource(q.Companion.handle_group)
+    assert '"mid": ev.get("message_id")' in inspect.getsource(q.Companion.on_event)
