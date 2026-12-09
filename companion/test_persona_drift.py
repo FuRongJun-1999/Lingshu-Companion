@@ -1563,11 +1563,12 @@ def test_group_reply_splits_into_messages():
     sent = []
     class B:
         async def send_group(self, g, t, reply_to=None):
-            sent.append(t)
+            sent.append((t, reply_to))
     c = object.__new__(q.Companion)
     c.bot = B()
     asyncio.run(c.deliver("第一句\n第二句。第三句", group="1", reply_to=7))
-    assert sent == ["第一句", "第二句", "第三句"], "换行和句号都要拆成两条消息"
+    assert [x[0] for x in sent] == ["第一句", "第二句", "第三句"], "换行和句号都要拆成两条消息"
+    assert [x[1] for x in sent] == [7, None, None], "引用只挂第一条"
     assert q.split_sentences("带逗号，还是一句") == ["带逗号，还是一句"], "逗号不算断句"
 
 

@@ -2321,11 +2321,12 @@ class Companion:
         # 不是挤在一条里。语音分支不拆，TTS 会自己按换行断。
         outs = split_sentences(text) or [""]
         for _n, _piece in enumerate(outs):
+            # 引用只挂第一条（2026-12-09）：分段发时每条都挂，看着像重复引用
+            _rt = reply_to if _n == 0 else None
             if group:
-                await self.bot.send_group(group, _piece, reply_to=reply_to)
+                await self.bot.send_group(group, _piece, reply_to=_rt)
             else:
-                await self.bot.send_private(private, _piece, reply_to=reply_to)
-            if _n + 1 < len(outs):
+                await self.bot.send_private(private, _piece, reply_to=_rt)
                 await asyncio.sleep(0.6)   # 连发太快会被协议端并成一条
         return "text"
 
