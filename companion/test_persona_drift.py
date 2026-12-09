@@ -1393,3 +1393,49 @@ def test_privacy_hits_expire_within_window(tmp_path):
     for _ in range(3):
         t2.bump_privacy("999", "老婆")
     assert t2.get("999").get("state") == "blacklisted"
+
+
+def test_stranger_at_me_capped_to_one_line(tmp_path):
+    """陌生人靠 @ 进材料只留最后一条；没 @ 又不够 friend 的整条排除（2026-12-08）。"""
+    import time as _t
+    d = tmp_path
+    class M:
+        root = str(d)
+        def write(self, **kw): return {"ok": True}
+        def exists(self, n): return False
+        def merge_into(self, n, t): return {"ok": True}
+        def cg(self): return None
+    c = object.__new__(q.Companion)
+    c.trust = q.Trust(d / "t.json", M())
+    c.trust.set_friend("111", "老友")
+    now = _t.time()
+    c.daylog = [{"ts": now - 20 + i, "qq": "111", "nick": "老友", "text": "老%d" % i, "at_me": False} for i in range(6)]
+    c.daylog += [
+        {"ts": now - 5, "qq": "222", "nick": "陌生", "text": "二", "at_me": True},
+        {"ts": now - 4, "qq": "222", "nick": "陌生", "text": "三", "at_me": True},
+        {"ts": now - 3, "qq": "222", "nick": "陌生", "text": "四", "at_me": True},
+        {"ts": now - 2, "qq": "333", "nick": "路人", "text": "五", "at_me": False},
+    ]
+    c.last_consolidate = now - 60
+    got = {}
+    c.llm = type("L", (), {"chat": staticmethod(lambda s, p: got.setdefault("p", p))})
+    c.soul = type("S", (), {"text": staticmethod(lambda: "x")})
+    c.events = {}
+    c.mood = type("M2", (), {"word": staticmethod(lambda: "")})
+    c.parse_json = lambda raw: {"impressions": []}
+    c.note_forgotten = lambda *a, **k: None
+    c.stats = {"summaries": 0}
+    c.mem = M()
+    asyncio.run(c.consolidate())
+    txt = got.get("p", "")
+    assert txt.count("222") == 1
+    assert "333" not in txt
+    assert "222): 四" in txt, "要留最后一条"
+
+
+def test_privacy_evidence_carries_message_id():
+    """拉黑凭据要能定位到原消息，光有理由不够（2026-12-08 复核）。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "mid=None" in src
+    assert "mid=" in src and "# 凭据带上消息 id" in src
+    assert 'mid=ev.get("message_id")' in src

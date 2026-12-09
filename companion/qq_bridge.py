@@ -1775,7 +1775,8 @@ class Companion:
                 self.trust.touch(qq, nick)
                 txt = msg_text(ev.get("message"))
                 at = is_at_me(ev.get("message"), txt)
-                await self.note_privacy(qq, nick, txt, at, g)
+                await self.note_privacy(qq, nick, txt, at, g,
+                                        mid=ev.get("message_id"))
                 entry = {"qq": qq, "nick": nick, "text": txt, "at_me": at,
                          "ts": ev.get("time") or time.time()}
                 self.daylog.append({"ts": time.time(), "g": g, **entry})
@@ -2274,7 +2275,7 @@ class Companion:
         return None
 
     async def note_privacy(self, qq: str, nick: str, text: str,
-                           at: bool = False, group=None):
+                           at: bool = False, group=None, mid=None):
         """入站消息的隐私探测：只在「打听」时记一次，不占模型调用。
 
         打听 = @ 她，或者话是问句。群里顺嘴提一句「老婆」不算。
@@ -2296,6 +2297,9 @@ class Companion:
             opinion = await self.opinion_of(qq, nick)
             if opinion:
                 reason += "｜她说：" + opinion
+        # 凭据带上消息 id（2026-12-08 复核：光有理由定位不到原话）
+        if mid:
+            reason += "｜mid=" + str(mid)
         state = self.trust.bump_privacy(qq, reason)
         log("隐私", qq + " 提及「" + reason + "」→ " + state)
         if state == "blacklisted" and group:
@@ -2626,14 +2630,23 @@ class Companion:
         raw_batch = [m for m in self.daylog if m.get("ts", 0) > since]
         # 只认信任够的人（2026-12-05 使用者裁定）：不熟的人说的话不算记忆，
         # 否则群里谁都能往她的档位里灌一笔。friend 及以上才进材料，@ 过我的也留一条。
+        # at_me 是绕过 friend 门槛的唯一口子，成本很低：群里打一句「@她 在吗」就能进材料。
+        # 所以只留每个陌生号最后一条，不给刷屏灌料（2026-12-08）。
+        _seen_at = set()
         batch = []
-        for m in raw_batch:
+        for m in reversed(raw_batch):
             try:
                 st = (self.trust.get(str(m.get("qq"))) or {}).get("state")
             except Exception:
                 st = None
-            if st == "friend" or m.get("at_me"):
+            if st == "friend":
                 batch.append(m)
+            elif m.get("at_me"):
+                _q = str(m.get("qq"))
+                if _q not in _seen_at:
+                    _seen_at.add(_q)
+                    batch.append(m)
+        batch.reverse()      # 上面倒着扫，还原成说话顺序
         self.last_consolidate = now
         if len(batch) < 5:
             log("夜间整理", "信任够的只说 " + str(len(batch)) + " 条，不够 5 条不整理")
