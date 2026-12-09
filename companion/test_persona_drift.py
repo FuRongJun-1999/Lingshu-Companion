@@ -1439,3 +1439,24 @@ def test_privacy_evidence_carries_message_id():
     assert "mid=None" in src
     assert "mid=" in src and "# 凭据带上消息 id" in src
     assert 'mid=ev.get("message_id")' in src
+
+
+def test_voice_files_are_swept(tmp_path, monkeypatch):
+    """语音文件要回收：发一条留一条，一天能堆上百兆（2026-12-08）。"""
+    import time as _t, os
+    old = tmp_path / "voice_old.wav"; new = tmp_path / "voice_new.wav"
+    old.write_bytes(b"x"); new.write_bytes(b"y")
+    os.utime(old, (_t.time() - 30 * 3600,) * 2)
+    monkeypatch.setattr(q, "DATA_DIR", tmp_path)
+    object.__new__(q.Companion)._sweep_voice()
+    assert not old.exists()
+    assert new.exists()
+
+
+def test_blacklist_opinion_asks_for_behavior_not_verdict():
+    """拉黑前那句会当众贴出去，要说行为不给定性（2026-12-08 复核）。"""
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    i = src.index("老打听你和你主人的事")
+    seg = src[i:i + 420]
+    assert "别写「他人不行」这种定性" in seg
+    assert "不猜动机" in seg

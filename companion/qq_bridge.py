@@ -2123,6 +2123,16 @@ class Companion:
         rounds = (self.history.conv(conv).get("rounds") or [])[-n:]
         return [str(r) for _u, r in rounds]
 
+    def _sweep_voice(self, keep_hours: float = 24.0) -> None:
+        """清掉过期语音文件（2026-12-08）：没有回收，发一条留一条，一天能堆上百兆。"""
+        try:
+            cut = time.time() - keep_hours * 3600
+            for f in DATA_DIR.glob("voice_*.wav"):
+                if f.stat().st_mtime < cut:
+                    f.unlink(missing_ok=True)
+        except Exception:
+            pass
+
     async def deliver(self, reply: str, group: str = "", private: str = "") -> str:
         """一个出口发东西：带 [语音] 就合成语音发，否则发文字。
 
@@ -2145,6 +2155,7 @@ class Companion:
                     else:
                         await self.bot.send_private_voice(private, out, text)
                     log("语音", "发出 " + str(len(text)) + " 字")
+                    self._sweep_voice()      # 顺手清旧文件，别让 wav 堆成山
                     return "voice"
             except Exception as e:
                 log("语音失败", type(e).__name__ + ": " + str(e)[:80])
@@ -2319,7 +2330,10 @@ class Companion:
         name = str(nick or qq)
         prompt = (name + "(" + str(qq) + ") 老打听你和你主人的事，已经第三回了，"
                   "你打算先不理他。用你自己的话说一句对他的印象，别超 30 字，"
-                  "不加前缀，也不用说「探隐私」这三个字。")
+                  "不加前缀，也不用说「探隐私」这三个字。"
+                  # 2026-12-08 复核：这句要当众贴出去，容易被当成定论，
+                  # 所以说看得见的行为，不猜动机、不给人定性。
+                  "说他这几回问了什么、你怎么想的，别写「他人不行」这种定性。")
         try:
             got = self.llm.chat(build_system(self.soul, "", REPLY_MAX_CHARS), prompt,
                                max_tokens=8000)
