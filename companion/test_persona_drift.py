@@ -1484,3 +1484,12 @@ def test_four_kinds_get_masked_in_group():
 def test_prompt_lists_the_four_kinds():
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
     assert "群里这四样别念原文" in src
+
+
+def test_speak_does_not_reuse_last_for_judged_record():
+    """judged 存的是元组，混进 _last 会把元组交给 deliver 崩掉（2026-12-09 实测）。"""
+    import inspect
+    src = inspect.getsource(q.Companion.speak)
+    assert "_jrec" in src
+    assert "_last = (getattr" not in src, "_last 只该存候选"
+    assert "_last = cand" in src

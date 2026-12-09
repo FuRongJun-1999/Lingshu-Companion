@@ -2256,8 +2256,10 @@ class Companion:
         _gate = ""
         _flag = topic_flag(user)
         if (conv or "").startswith("group:") and _flag != "none":
-            _last = (getattr(self, "judged", {}) or {}).get(conv)
-            if _last and _last[0] == _flag and time.time() - _last[1] < JUDGE_COOLDOWN * 40:
+            # 别复用 _last：它会当「最后那版」返回，judged 里存的是 (档, 时间) 元组，
+            # 一混就把元组交给 deliver，regex 当场 TypeError（2026-12-09 修）。
+            _jrec = (getattr(self, "judged", {}) or {}).get(conv)
+            if _jrec and _jrec[0] == _flag and time.time() - _jrec[1] < JUDGE_COOLDOWN * 40:
                 _gate = ("这档刚才判过了，别再说一遍判据，直接接话。" + chr(10))
             elif _flag == "body":
                 _gate = ("先问一句：这回算不算越界？群里只摸头摸手，别的都算越界。"
