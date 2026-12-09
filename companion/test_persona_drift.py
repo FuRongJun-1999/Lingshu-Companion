@@ -1462,3 +1462,25 @@ def test_blacklist_opinion_asks_for_behavior_not_verdict():
     seg = src[i:i + 420]
     assert "别写「他人不行」这种定性" in seg
     assert "不猜动机" in seg
+
+
+def test_four_kinds_get_masked_in_group():
+    """邮箱/密钥/主人号/本机路径端口：群里打码，私聊原样（2026-12-08 使用者定）。"""
+    key = "225e470ca6ab45c9b75bdb92a3642b57"
+    for raw, mark in (
+        ("key 是 " + key, "（密钥）"),
+        ("配置在 D:\\x\\y.json", "（本机路径）"),
+        ("发到 123@qq.com", "（邮箱）"),
+        ("他的号 " + q.OWNER_QQ, "（主人号）"),
+        ("服务在 127.0.0.1:3001", "（本机端口）"),
+    ):
+        got, hits = q.guard_external(raw, "group")
+        assert mark in got, raw
+        assert hits
+    assert key in q.guard_external("key 是 " + key, "private")[0]
+    assert key not in q.guard_external("key 是 " + key)[0], "缺省按群聊"
+
+
+def test_prompt_lists_the_four_kinds():
+    src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
+    assert "群里这四样别念原文" in src
