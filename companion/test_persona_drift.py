@@ -1811,3 +1811,18 @@ def test_reply_quotes_the_message_she_answered():
     src = inspect.getsource(q.Companion.handle_group)
     assert 'pick_mid(kept, data.get("reply_to"))' in src
     assert "enumerate(kept, 1)" in src, "材料要带编号，她才知道填几"
+
+
+def test_private_reply_may_contain_newlines():
+    """私聊她会分段，不该按群那句「含换行」把整条打回（2026-12-11）。"""
+    import inspect
+    src = inspect.getsource(q.Companion.speak)
+    assert 'startswith("private:")' in src, "私聊要放行换行"
+
+
+def test_nightly_note_person_is_on_trust():
+    """夜间整理里 note_person 长在 Trust 上，不该挂在 Companion（2026-12-11 的 AttributeError）。"""
+    import inspect
+    src = inspect.getsource(q.Companion)
+    assert "self.trust.note_person(" in src
+    assert "self.note_person(" not in src.replace("self.trust.note_person(", "")

@@ -2689,7 +2689,8 @@ class Companion:
             # 话里写了花括号 → 替她去灵枢翻，翻到再让她把话说完（只翻一轮，防打转）
             if LOOKUP.search(cand) and conv:
                 cand = await self.lookup_and_continue(system, cur, cand, conv, cap, long)
-            ok, reason = await self.review_output(cand, allow_owner_refs, nl_ok=long)
+            ok, reason = await self.review_output(cand, allow_owner_refs,
+                                    nl_ok=(long or (conv or "").startswith("private:")))
             _last = cand
             if ok:
                 _dup = await self.dup_reason(cand, conv)
@@ -3185,7 +3186,7 @@ class Companion:
             rec = self.trust.get(q)
             if item.get("nick"):
                 rec["nick"] = str(item.get("nick"))[:40]
-            if (self.note_person(q, note, rec) or {}).get("ok"):
+            if (self.trust.note_person(q, note, rec) or {}).get("ok"):
                 wrote += 1
 
         # 约定 → 单独节点（跨时段累计，按人可查）
