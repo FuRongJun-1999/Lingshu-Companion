@@ -1653,3 +1653,11 @@ def test_chat_persona_is_private_and_added():
     assert "聊天人格" in got
     assert "规矩是借来的" not in got
     assert "六要素" not in got
+
+
+def test_key_can_come_from_env(monkeypatch):
+    """密钥先看同名环境变量，再回 credentials（2026-12-10：官方 key 放系统变量）。"""
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "env-test-key")
+    assert q.load_key("DEEPSEEK_API_KEY") == "env-test-key"
+    monkeypatch.delenv("DEEPSEEK_API_KEY")
+    assert q.load_key("AI_API_KEY")

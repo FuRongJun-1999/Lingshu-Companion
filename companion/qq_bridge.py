@@ -110,12 +110,14 @@ SYSTEM_MAX_CHARS = 12000    # 系统提示总上限
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
 PROVIDER = {
-    "base_url": "https://platform.yeta.ai/v1",
+    "base_url": "https://api.deepseek.com/v1",
+    # 2026-12-10 换回官方：yeta 中转加了 Cloudflare UA 拦，默认 UA 一律 403 code 1010。
+    # 官方 DeepSeek 直连无此层；key 从系统环境变量 DEEPSEEK_API_KEY 取。
     # 官方标准版（2026-12-05 换）。原先是 v4.1-flash-uncensored，实测它对
     # 「能不能」的许可先验太松：同 system 同问，uncensored 3/3 应下「过来亲亲」，
     # 标准版 3/3 划界；且会把「只准摸头摸手」读成「摸头之外也行」。
-    "model": "deepseek-v4.1-flash",
-    "key_ref": "AI_API_KEY",
+    "model": "deepseek-chat",
+    "key_ref": "DEEPSEEK_API_KEY",
 }
 #: config 的 llm.model 可覆盖，免得换模型还要改代码。
 PROVIDER["model"] = str((_CFG.get("llm") or {}).get("model") or PROVIDER["model"])
@@ -236,11 +238,18 @@ def _personalize(value: str) -> str:
 
 # ─────────────────────────── 密钥 ───────────────────────────
 def load_key(ref: str) -> str:
+    """密钥来源：先系统环境变量同名，再 credentials 的 refs（2026-12-10）。
+    官方 DeepSeek 的 key 就放在系统环境变量 DEEPSEEK_API_KEY 里，
+    不必再往 credentials 抄一份。
+    """
+    env = os.environ.get(ref)
+    if env:
+        return str(env)
     import yaml
     doc = yaml.safe_load(CRED_PATH.read_text(encoding="utf-8"))
     val = (doc.get("refs") or {}).get(ref)
     if not val:
-        raise RuntimeError("credentials 里没有 refs." + ref)
+        raise RuntimeError("环境变量与 credentials 里都没有 " + ref)
     return str(val)
 
 
@@ -3473,6 +3482,9 @@ async def main():
     url, tok = load_onebot()
     c.bot = OneBot(url, tok, c.on_event, on_speak=build_speaker())
     log("启动", "灵魂 " + str(len(c.soul.text())) + " 字 · 库 " + str(LIB_ROOT))
+    log("启动", "模型 " + PROVIDER["model"] + " @ " + PROVIDER["base_url"]
+        + " · key " + PROVIDER["key_ref"]
+        + ("（环境变量）" if os.environ.get(PROVIDER["key_ref"]) else "（credentials）"))
     log("启动", "人格 " + persona_source() + " · "
         + str(len(persona_text(c.soul)) + len(chat_persona_text())) + " 字")
     log("规则", "私聊仅 " + OWNER_QQ + " · 群每 " + str(GROUP_WINDOW)
