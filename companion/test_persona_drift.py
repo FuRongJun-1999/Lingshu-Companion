@@ -804,7 +804,8 @@ def test_group_voice_forbids_the_narrator_voice():
 def test_digest_reply_field_asks_for_first_person():
     """同一次调用既要总结又要接话，reply 的说明不被带偏才不会写成总结。"""
     src = pathlib.Path(q.__file__).read_text(encoding="utf-8")
-    assert '用「我」说，别复述上面' in src
+    # 措辞改过（2026-12-10 加 reply_want），判据换成「不复述 / 不总结」这两条实质要求
+    assert "不复述上面，也不总结这一批" in src
 
 def test_persona_defaults_to_the_draft_and_can_still_be_switched(monkeypatch,
                                                                      tmp_path):
@@ -1661,3 +1662,24 @@ def test_key_can_come_from_env(monkeypatch):
     assert q.load_key("DEEPSEEK_API_KEY") == "env-test-key"
     monkeypatch.delenv("DEEPSEEK_API_KEY")
     assert q.load_key("AI_API_KEY")
+
+
+def test_silent_mark_means_she_chose_not_to_speak():
+    """默认可以不接：输出静音标记就是决定，不重试、不兜底（2026-12-10）。"""
+    c = object.__new__(q.Companion)
+    c.stats = {}
+    c.llm = type("L", (), {"chat": staticmethod(lambda s, p, **k: "__SILENT__")})
+    c.soul = type("S", (), {"text": staticmethod(lambda: "x")})
+    c.judged = {}
+    c.mood = None
+    assert asyncio.run(c.speak("s", "u", rounds=3, conv="group:1")) is None
+    assert c.stats.get("silent") == 1, "记一次「不接」，不是记失败"
+
+
+def test_batch_defaults_to_not_replying():
+    """批次默认不接：reply_want 不是 yes 就直接返回，不重生成。"""
+    import inspect
+    src = inspect.getsource(q.Companion.handle_group)
+    assert 'data.get("reply_want")' in src
+    assert '_want != "yes"' in src
+    assert "reply_want 默认 no" in src

@@ -1503,6 +1503,9 @@ def fmt_mem(items, trust=None, audience: str = "group") -> str:
 _TRAIL_PUNCT = "。．.!！?？…~～，,、；;：: 　"
 
 
+
+#: 不想接话时她只输出这个标记（2026-12-10 使用者定：默认可以不接）。
+SILENT_MARK = "__SILENT__"
 def finalize_reply(text: str, keep_nl: bool = False) -> str:
     """一句话收尾：压平换行与多余空白，再去掉结尾标点（使用者规矩 2）。
 
@@ -2507,6 +2510,11 @@ class Companion:
                 self.stats["errors"] = self.stats.get("errors", 0) + 1
                 log("LLM失败", raw[:140])
                 return None
+            if SILENT_MARK in str(raw):
+                # 她选了不接（2026-12-10）：这是决定，不是失败，不重试、不兜底
+                log("不接", (conv or "") + " 决定不说")
+                self.stats["silent"] = self.stats.get("silent", 0) + 1
+                return None
             cand = finalize_reply(raw[:cap * 3], keep_nl=(long or bool(conv)))
             if not cand:
                 return None
@@ -2677,13 +2685,12 @@ class Companion:
                      + "\n".join("- " + s[:60] for s in _said) + "\n\n")
         user = (_ctx + "## 有人在群里 @ 你\n"
                 + item.get("nick") + "(" + item.get("qq") + "): " + text
-                 + "\n\n直接回他一句。"
-                 # 2026-12-09 使用者原话：一句回话只说一件事，以自己的感受说，
-                 # 只说一句话，不多说。
-                 # 2026-12-09 使用者：不硬截。一句话就是一条消息，两句话就是两条消息。
-                 "一句话就是一条消息，两句话就是两条消息。"
-                 "一件事能一句说完就一句说完；说不完另起一条，两条之间用回车分开。"
-                 "一次最多三条，每条都要短。")
+                # 2026-12-10 使用者：默认可以不接。先看自己想不想接，不想就只输出标记。
+                + "\n\n先看你自己的主意：不想接就只输出 " + SILENT_MARK + "，别的什么都不写。"
+                + "判断只在你心里过，别写进正文。默认可以不接，有话再说。\n"
+                # 2026-12-09 使用者：一句回话只说一件事，以自己的感受说，只说一句。
+                + "想接的话：一句回话只说一件事，用自己的感受说，只说一句话，不多说。"
+                + "一句话就是一条消息，两句话就是两条消息；说不完另起一条，最多三条。")
         _mw = self.mood.word() if getattr(self, "mood", None) else ""
         if _mw:
             user += chr(10) + _mw
@@ -2752,21 +2759,25 @@ class Companion:
                 "\n\n只输出 JSON，不要别的文字：\n"
                 '{"summary":"这10条在聊什么，一句话",'
                 '"speakers":["说话人及要点"],'
-                '"reply":"你想接的那一句，用「我」说，别复述上面，不想接就 null",'
-                 # 2026-12-09：她老把整批发成一句总结。接话是接某一句，
-                 # 不是给整段写评语——所以明确要求点住具体那个点。
-                 "reply 要接住某一个具体的点（谁说了什么、哪个词好玩），"
-                 "不要总结这一批在聊什么，summary 已经总结了，reply 别再说一遍。"
-                 "reply 也一样：一句话一条消息，说不完就换行再写一条，最多三条。"
+                '"reply_want": "no 或 yes",'
+                '"reply": null,'
+                '"reason":"一句为什么（填 no 时用它说明）",'
                 '"friend":[{"qq":"号","why":"为什么值得长期记"}],'
-                 '"selfclaims":[{"qq":"号","what":"他替我下的定义或改的说法","agree":"true 或 false"}],\n'
-                 "selfclaims 只收「他替我定义我是谁、喜欢什么、算不算猫、该叫什么、"
-                 "我身上有什么（尾巴、耳朵、毛、爪）」——身体部件算自我，"
-                 "稿里没写过的（比如尾巴）就算不一样，agree 给 false。"
-                 "别的闲话不收。\n"
+                '"selfclaims":[{"qq":"号","what":"他替我下的定义","agree":"true 或 false"}],'
                 '"blacklist":[{"qq":"号","why":"为什么拉黑"}]}\n'
-                "friend 只在明显值得长期记时才填，宁缺勿滥。"
-                "blacklist 只在明确冒犯/骚扰时才填。都以你自己的判断为准。")
+
+                # 2026-12-10 使用者：固定接话很怪。让她自己判，默认不接。
+                "reply_want 默认 no。群里多数话跟你没关系，看着就行；"
+                + "只有确实有一句非说不可、说了会让这批更好，才填 yes，并把那句放进 reply。\n"
+                + "填 no 时 reply 留 null，reason 写一句为什么不说。\n"
+                + "填 yes 时：只接某一个具体的点，一句只说一件事，最多两句；"
+                + "不复述上面，也不总结这一批。一句就是一条消息，说不完换行再写一条，最多三条。\n"
+
+                + "selfclaims 只收「他替我定义我是谁、喜欢什么、算不算猫、该叫什么、"
+                + "我身上有什么（尾巴、耳朵、毛、爪）」——身体部件算自我，"
+                + "稿里没写过的（比如尾巴）就算不一样，agree 给 false。别的闲话不收。\n"
+                + "friend 只在明显值得长期记时才填，宁缺勿滥。"
+                + "blacklist 只在明确冒犯/骚扰时才填。都以你自己的判断为准。")
 
         _eb = self.event_block() if getattr(self, "events", None) else ""
         if _eb:
@@ -2842,6 +2853,13 @@ class Companion:
                 log("拉黑", q + " 立即生效")
 
         reply = data.get("reply")
+        # 默认不接（2026-12-10 使用者定）：先看她自己怎么判，判 no 就不接。
+        # 她不接也要留一句理由，日志能看出来是「不想说」还是「被卡住」。
+        _want = str(data.get("reply_want") or "").strip().lower()
+        _why = str(data.get("reason") or "").strip()[:60]
+        if _want != "yes":
+            log("不接", "主动 · 判 no" + ("（" + _why + "）" if _why else ""))
+            return
         if not reply:
             return
         reply = str(reply).strip()
@@ -3371,8 +3389,9 @@ async def heartbeat(c):
         await asyncio.sleep(300)
         s = c.stats
         log("心跳",
-            "群消息 %d · 批次回 %d · @回 %d · 丢弃 群%d/黑%d/私%d · 队列 待回%d"
-            % (s.get("group_msgs", 0), s.get("replies", 0), s.get("at_replies", 0),
+            "群消息 %d · 批次回 %d · @回 %d · 不接 %d · 丢弃 群%d/黑%d/私%d · 队列 待回%d"
+            % (s.get("group_msgs", 0), s.get("replies", 0),
+               s.get("at_replies", 0), s.get("silent", 0),
                s.get("drop_group", 0), s.get("drop_black", 0),
                s.get("drop_private", 0), len(c.at_queue)))
 
