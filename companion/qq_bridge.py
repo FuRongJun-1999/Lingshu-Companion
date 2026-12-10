@@ -1843,6 +1843,17 @@ def guard_external(text: str, audience: str = "group") -> tuple:
     return t, hits
 
 
+def pick_mid(kept: list, want) -> object:
+    """按她给的编号取要引用的那条；编号无效就退回批里最后一条。"""
+    try:
+        k = int(str(want or "").strip())
+        if 1 <= k <= len(kept):
+            return kept[k - 1].get("mid")
+    except Exception:
+        pass
+    return kept[-1].get("mid") if kept else None
+
+
 def sanitize(text: str) -> str:
     t = str(text or "")
     t = ZW_RE.sub("", t)
@@ -2871,7 +2882,17 @@ class Companion:
                 self.note_dialog(g, m)
             except Exception as e:
                 log("落库", type(e).__name__ + ": " + str(e)[:80])
-        convo = fmt_msgs(kept).replace("## 最近的消息" + chr(10), "")
+        # 2026-12-10 使用者：引用回复回错人。原来一律引用批里最后一条，
+        # 她回的是第 2 条，引的却是第 10 条，看着就串人。
+        # 现在每条带编号，让她自己说在回哪一条。
+        _rows = []
+        for _i, _m in enumerate(kept, 1):
+            _st = msg_stamp(_m.get("ts"))
+            _rows.append(str(_i) + ". " + ("[" + _st + "] " if _st else "")
+                         + "［不信任］" + (_m.get("nick") or "?")
+                         + "(" + str(_m.get("qq") or "") + "): "
+                         + sanitize(str(_m.get("text") or "")))
+        convo = "\n".join(_rows)
         mems = self.mem.search(convo[:800], k=4, allow_private=True,
                                 exclude_tags=("对话",))
         conv = "group:" + g
@@ -2892,6 +2913,7 @@ class Companion:
                 '"speakers":["说话人及要点"],'
                 '"reply_want": "no 或 yes",'
                 '"reply": null,'
+                '"reply_to": 回的是第几条（填编号，没有就 null）,'
                 '"reason":"一句为什么（填 no 时用它说明）",'
                 '"friend":[{"qq":"号","why":"为什么值得长期记"}],'
                 '"selfclaims":[{"qq":"号","what":"他替我下的定义","agree":"true 或 false"}],'
@@ -3029,8 +3051,10 @@ class Companion:
             return
         reply = cand
         # 主动接话也引用：她说的是这一句，不是整批（2026-12-09）
+        # 她说的那条是第几条，就引哪一条（2026-12-10）。填错/没填退回最后一条。
+        _mid = pick_mid(kept, data.get("reply_to"))
         _how = await self.deliver(reply, group=g,
-                             reply_to=(kept[-1].get("mid") if kept else None))
+                             reply_to=_mid)
         if _how == "failed":
             log("群回", "没发出去，群里可能被禁言")
             return

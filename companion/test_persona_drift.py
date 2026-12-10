@@ -1558,7 +1558,9 @@ def test_reply_targets_are_wired():
     """@ 回与主动接话都要把被回那条的 mid 传下去。"""
     import inspect
     assert 'reply_to=item.get("mid")' in inspect.getsource(q.Companion.handle_at)
-    assert 'kept[-1].get("mid")' in inspect.getsource(q.Companion.handle_group)
+    # 2026-12-10 改：批次引用改成按她给的编号取，不再一律引最后一条
+    assert 'pick_mid(kept, data.get("reply_to"))' in inspect.getsource(q.Companion.handle_group)
+    assert 'return kept[-1].get("mid") if kept else None' in inspect.getsource(q.pick_mid)
     assert '"mid": ev.get("message_id")' in inspect.getsource(q.Companion.on_event)
 
 
@@ -1795,3 +1797,17 @@ def test_intimate_skips_old_ledger():
     import inspect
     src = inspect.getsource(q.Companion.handle_private)
     assert '"" if intimate else self.recall_block' in src
+
+
+def test_reply_quotes_the_message_she_answered():
+    """引用要引她回的那一条，不是批里最后一条（2026-12-10 使用者：回错人）。"""
+    kept = [{"mid": 11}, {"mid": 22}, {"mid": 33}]
+    assert q.pick_mid(kept, 2) == 22
+    assert q.pick_mid(kept, "3") == 33
+    assert q.pick_mid(kept, 9) == 33, "编号越界退回最后一条"
+    assert q.pick_mid(kept, None) == 33, "没填退回最后一条"
+    assert q.pick_mid([], 1) is None
+    import inspect
+    src = inspect.getsource(q.Companion.handle_group)
+    assert 'pick_mid(kept, data.get("reply_to"))' in src
+    assert "enumerate(kept, 1)" in src, "材料要带编号，她才知道填几"
