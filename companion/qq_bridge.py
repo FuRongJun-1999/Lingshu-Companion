@@ -3462,7 +3462,8 @@ async def main():
     url, tok = load_onebot()
     c.bot = OneBot(url, tok, c.on_event, on_speak=build_speaker())
     log("启动", "灵魂 " + str(len(c.soul.text())) + " 字 · 库 " + str(LIB_ROOT))
-    log("启动", "人格 " + persona_source() + " · " + str(len(persona_text(c.soul))) + " 字")
+    log("启动", "人格 " + persona_source() + " · "
+        + str(len(persona_text(c.soul)) + len(chat_persona_text())) + " 字")
     log("规则", "私聊仅 " + OWNER_QQ + " · 群每 " + str(GROUP_WINDOW)
         + " 条整理 · 主动<=" + str(PROACTIVE_PER_MIN) + "/分")
     log("群白名单", ("只处理 " + "、".join(sorted(c.group_allow)))
