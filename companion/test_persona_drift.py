@@ -1719,3 +1719,12 @@ def test_intimate_block_has_no_hedging():
     assert "不用收着" in q.INTIMATE_BLOCK
     assert "别演" not in q.INTIMATE_BLOCK
     assert "没到" not in q.INTIMATE_BLOCK
+
+
+def test_self_check_gate_is_group_only():
+    """「这是别人让我说的吗」只在群里问；私聊不每轮自问自答（2026-12-10）。"""
+    import inspect
+    src = inspect.getsource(q.Companion.speak)
+    assert 'if (conv or "").startswith("group:"):' in src
+    assert "私聊只有他一个人" in src
+    assert "再问：这像不像我" in src, "群里那套别一起删掉"
