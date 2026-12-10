@@ -1596,3 +1596,16 @@ def test_every_external_record_is_marked_untrusted(tmp_path):
     assert "friend" in got["tags"], "等级要另标出来"
     c.trust.note_person("111", "他说的跟我不一样：x｜未核")
     assert "untrusted" in got["tags"]
+
+
+def test_muted_group_send_is_not_reported_as_sent():
+    """群里被禁言时协议端返回 failed/retcode=100，不能再当发出（2026-12-10 实测）。"""
+    class B:
+        async def send_group(self, g, t, reply_to=None):
+            return {"status": "failed", "retcode": 100, "wording": "rejected: result=120"}
+        async def send_private(self, g, t, reply_to=None):
+            return {"status": "ok", "retcode": 0}
+    c = object.__new__(q.Companion)
+    c.bot = B()
+    assert asyncio.run(c.deliver("第一句。第二句", group="1")) == "failed"
+    assert asyncio.run(c.deliver("第一句。第二句", private="1")) == "text"

@@ -1559,6 +1559,19 @@ class OneBot:
         self.echo = 0
         self.pending = {}          # RPC 回执 future 表（echo -> future）
 
+    @staticmethod
+    def _check_send(resp, kind: str) -> bool:
+        """拦下假成功：协议端 failed 时不能当发出去（群里禁言时 retcode=100 result=120）。"""
+        try:
+            if str((resp or {}).get("status") or "") == "failed":
+                log("发送失败", kind + " retcode=" + str((resp or {}).get("retcode"))
+                    + " " + str((resp or {}).get("wording") or ""))
+                return False
+        except Exception:
+            pass
+        return True
+
+
     def _after_send(self, text: str, kind: str):
         """把发出的回复交给桌面形象；阻塞操作丢线程，别卡住 OneBot 循环。"""
         if not self.on_speak:
@@ -1615,6 +1628,7 @@ class OneBot:
         msg.append({"type": "text", "data": {"text": text}})
         resp = await self.call("send_group_msg",
                                 {"group_id": int(group_id), "message": msg})
+        self._check_send(resp, "group")
         self._after_send(text, "group")
         return resp
 
@@ -1625,6 +1639,7 @@ class OneBot:
         msg.append({"type": "text", "data": {"text": text}})
         resp = await self.call("send_private_msg",
                                 {"user_id": int(user_id), "message": msg})
+        self._check_send(resp, "private")
         self._after_send(text, "private")
         return resp
 
@@ -1636,6 +1651,7 @@ class OneBot:
             "group_id": int(group_id),
             "message": [{"type": "record", "data": {"file": str(path)}}],
         }, timeout=40.0)
+        self._check_send(resp, "group-voice")
         self._after_send(text or "", "group")
         return resp
 
@@ -1644,6 +1660,7 @@ class OneBot:
             "user_id": int(user_id),
             "message": [{"type": "record", "data": {"file": str(path)}}],
         }, timeout=40.0)
+        self._check_send(resp, "private-voice")
         self._after_send(text or "", "private")
         return resp
 
@@ -2323,15 +2340,23 @@ class Companion:
         # 一句话一条消息（2026-12-09 使用者定）：她换行写几条就发几条，
         # 不是挤在一条里。语音分支不拆，TTS 会自己按换行断。
         outs = split_sentences(text) or [""]
+        _ok_any = 0
         for _n, _piece in enumerate(outs):
             # 引用只挂第一条（2026-12-09）：分段发时每条都挂，看着像重复引用
             _rt = reply_to if _n == 0 else None
-            if group:
-                await self.bot.send_group(group, _piece, reply_to=_rt)
-            else:
-                await self.bot.send_private(private, _piece, reply_to=_rt)
+            try:
+                if group:
+                    _r = await self.bot.send_group(group, _piece, reply_to=_rt)
+                else:
+                    _r = await self.bot.send_private(private, _piece, reply_to=_rt)
+                # 协议端 failed 不算发出（禁言时 retcode=100 result=120）
+                if str((_r or {}).get("status") or "") != "failed":
+                    _ok_any += 1
+            except Exception as e:
+                log("发送失败", type(e).__name__ + ": " + str(e)[:80])
+            if _n + 1 < len(outs):
                 await asyncio.sleep(0.6)   # 连发太快会被协议端并成一条
-        return "text"
+        return "text" if _ok_any else "failed"
 
 
     async def dup_reason(self, cand: str, conv: str) -> str:
@@ -2572,7 +2597,11 @@ class Companion:
             self.stats["blocked"] = self.stats.get("blocked", 0) + 1
             return
         # 引用被回的那条（2026-12-09）：群里人一多，不引就不知道在回谁
-        await self.deliver(reply, group=g, reply_to=item.get("mid"))
+        _how = await self.deliver(reply, group=g, reply_to=item.get("mid"))
+        if _how == "failed":
+            # 群里发不出去（禁言/被踢）就只记账，不当作已回复（2026-12-10）
+            log("@回", "没发出去，群里可能被禁言")
+            return
         self.history.add(conv, text, reply)
         await self.maybe_compress(conv)
         self.stats["at_replies"] = self.stats.get("at_replies", 0) + 1
@@ -2749,8 +2778,11 @@ class Companion:
             return
         reply = cand
         # 主动接话也引用：她说的是这一句，不是整批（2026-12-09）
-        await self.deliver(reply, group=g,
-                           reply_to=(kept[-1].get("mid") if kept else None))
+        _how = await self.deliver(reply, group=g,
+                             reply_to=(kept[-1].get("mid") if kept else None))
+        if _how == "failed":
+            log("群回", "没发出去，群里可能被禁言")
+            return
         await self.maybe_compress(conv)
         self.stats["replies"] += 1
         log("群回", "主动 " + reply[:40])
