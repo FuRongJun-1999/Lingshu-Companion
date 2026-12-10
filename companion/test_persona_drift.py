@@ -1577,3 +1577,22 @@ def test_prompt_teaches_one_sentence_per_message():
     src = inspect.getsource(q.Companion.handle_at)
     assert "一句话就是一条消息" in src
     assert "说不完另起一条" in src
+
+
+def test_every_external_record_is_marked_untrusted(tmp_path):
+    """一律不信任，等级另标（2026-12-10 使用者定：可信只有本机）。"""
+    got = {}
+    class M:
+        root = str(tmp_path)
+        def write(self, **kw): got["tags"] = kw.get("tags"); return {"ok": True}
+        def write_index(self, nid, body, tags): got["tags"] = tags; return {"ok": True}
+        def exists(self, n): return False
+        def cg(self): return None
+    c = object.__new__(q.Companion)
+    c.mem = M(); c.trust = q.Trust(tmp_path / "t.json", M())
+    c.trust.set_friend("111", "老友")
+    c.note_dialog("1", {"qq": "111", "nick": "老友", "text": "在吗", "ts": 0})
+    assert "untrusted" in got["tags"], "升成 friend 也不能脱标"
+    assert "friend" in got["tags"], "等级要另标出来"
+    c.trust.note_person("111", "他说的跟我不一样：x｜未核")
+    assert "untrusted" in got["tags"]

@@ -679,7 +679,7 @@ class Trust:
                      "# 执行：并入\n"
                      "# 验证方式：互动 " + str(rec.get("count")) + " 次\n"
                      "# 不适用条件：拉黑 " + str(qq)),
-            tags=["qq", "person", "人物树"])
+            tags=["qq", "person", "人物树", "untrusted"])
         if res.get("ok"):
             self._index_person(nid, nick, qq)
         return res
@@ -2058,7 +2058,7 @@ class Companion:
                          "# 子功能：他说「" + text[:60] + "」，她答「" + reply[:60] + "」\n"
                          "# 执行：私聊路径\n# 验证方式：已发送\n"
                          "# 不适用条件：非主人不发"),
-                tags=["qq", "private", "diary"])
+                tags=["qq", "private", "diary", "untrusted"])   # 他的私聊也是外部
         if not res.get("ok"):
             log("记忆", "私聊未落库 " + str(res.get("verdict") or res.get("error"))[:80])
         self.history.add(conv, text, reply)
@@ -2140,7 +2140,10 @@ class Companion:
             kind = (self.trust.get(qq) or {}).get("state") or ""
         except Exception:
             kind = ""
-        tags = ["qq", "group", "对话"] + ([] if kind == "friend" else ["untrusted"])
+        # 一律不信任（2026-12-10 使用者定：可信只有本机）。
+        # 等级另标：熟人是熟，不等于核实过。
+        tags = ["qq", "group", "对话", "untrusted",
+                (kind if kind in ("friend", "observe", "suspect", "blacklisted") else "observe")]
         st = msg_stamp(m.get("ts"))
         nid = "qq_dialog_" + str(int(time.time() * 1000)) + "_" + str(g)[-4:]
         body = ("# 功能名：群对话\n"
@@ -2693,7 +2696,9 @@ class Companion:
                 _eid = str(int(time.time() * 1000))
                 self.events[_eid] = {"qq": q, "nick": what and q, "what": what[:60],
                                      "ts": time.time(), "tries": 0, "persona": True}
-                self.trust.note_person(q, "他说的跟我不一样：" + what[:60])
+                # 标明这是分歧、来源是外部、还没核（2026-12-10 使用者定）
+                self.trust.note_person(
+                    q, "他说的跟我不一样：" + what[:60] + "｜未核，待定以谁为准")
                 # 记下开事件的时间（2026-12-08 复核）：不 pop 上一句，既留住触发凭据，
                 # 又只认事件之后的话——不然事件刚开就被那句定义自己关掉。
                 self.events[_eid]["since_ts"] = time.time()
