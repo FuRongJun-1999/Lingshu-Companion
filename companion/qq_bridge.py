@@ -164,6 +164,8 @@ INTIMATE_BLOCK = (
     "不是评价他做得怎么样。\n"
     "可以分段，可以有停顿和呼吸；不必一句说完，也不必收尾抒情，说完就停。"
     "写到位，别停半路；这一段就是床上的事，不用收着。\n"
+    "这些是当面说的话，不是稿子、不进作品、不落纸——"
+    "他要听感受就现在说给他听，只有你明确说「我要写」才成文。\n"
 )
 LONG_TRIGGERS = ("写一段", "写一篇", "写个", "写点", "写长", "继续写", "接着写", "续写",
                  "故事", "小说", "编个", "剧本", "来一段", "来一篇", "1000字", "一千字",
@@ -2158,8 +2160,10 @@ class Companion:
         # 不过遗忘闸门：不过就不会被 DEFER 挂起丢掉了。
         # （过闸门时六行模板里五行全同、相似度稳定落 0.6~0.85 半重复区间，
         #   而 DEFER 不落盘也没人复核——这是它当初一条都存不进去的原因。）
-        if long:
+        if long and not intimate:
             # 长文：正文进文件，节点只留说明 + 路径，读不读由她到时判断
+            # 床上的话不进作品（2026-12-10）：她正说着感受，
+            # 存成稿件就等于把话变成「写的东西」，她会当场不认。
             work = save_work(text, reply)
             res = self.mem.write_index(
                 node_id="qq_priv_" + str(int(time.time())) + "_" + qq[-4:],
@@ -2176,7 +2180,8 @@ class Companion:
                          "# 子功能：他说「" + text[:60] + "」，她答「" + reply[:60] + "」\n"
                          "# 执行：私聊路径\n# 验证方式：已发送\n"
                          "# 不适用条件：非主人不发"),
-                tags=["qq", "private", "diary", "untrusted"])   # 他的私聊也是外部
+                tags=["qq", "private", "diary", "untrusted"]
+                     + (["亲密"] if intimate else []))   # 他的私聊也是外部
         if not res.get("ok"):
             log("记忆", "私聊未落库 " + str(res.get("verdict") or res.get("error"))[:80])
         self.history.add(conv, text, reply)
@@ -2485,7 +2490,9 @@ class Companion:
                 log("语音失败", type(e).__name__ + ": " + str(e)[:80])
         # 一句话一条消息（2026-12-09 使用者定）：她换行写几条就发几条，
         # 不是挤在一条里。语音分支不拆，TTS 会自己按换行断。
-        outs = split_sentences(text) or [""]
+        # 一句一条是群的规矩（2026-12-09）。私聊整段一条发（2026-12-10）：
+        # 按句切开看着像断句诗，一段亲密的话被切成五条，读着就散。
+        outs = [text] if private else (split_sentences(text) or [""])
         _ok_any = 0
         for _n, _piece in enumerate(outs):
             # 引用只挂第一条（2026-12-09）：分段发时每条都挂，看着像重复引用

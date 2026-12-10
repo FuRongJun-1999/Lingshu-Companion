@@ -1728,3 +1728,18 @@ def test_self_check_gate_is_group_only():
     assert 'if (conv or "").startswith("group:"):' in src
     assert "私聊只有他一个人" in src
     assert "再问：这像不像我" in src, "群里那套别一起删掉"
+
+
+def test_private_reply_is_one_message_not_split():
+    """私聊不按句拆成几条（2026-12-10）：一段亲密的话切五条，读着就散。"""
+    import inspect
+    src = inspect.getsource(q.Companion.deliver)
+    assert "outs = [text] if private else" in src
+
+
+def test_intimate_never_saved_as_a_work():
+    """床上的话不进作品：亲密档不走 save_work（2026-12-10）。"""
+    import inspect
+    src = inspect.getsource(q.Companion.handle_private)
+    assert "if long and not intimate:" in src, "亲密档必须绕开存稿"
+    assert "不是稿子" in q.INTIMATE_BLOCK
