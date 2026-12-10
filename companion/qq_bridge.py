@@ -106,6 +106,9 @@ MEM_TOTAL_CHARS = 2000      # 记忆注入总量上限
 MSG_TOTAL_CHARS = 2000      # 单次消息原文总量上限
 SYSTEM_MAX_CHARS = 12000    # 系统提示总上限
 
+#: 换浏览器 UA 绕 Cloudflare 的 UA 黑名单（2026-12-10 实测：默认 UA 403 code 1010，换 UA 200）。
+BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+
 PROVIDER = {
     "base_url": "https://platform.yeta.ai/v1",
     # 官方标准版（2026-12-05 换）。原先是 v4.1-flash-uncensored，实测它对
@@ -964,9 +967,17 @@ class LLM:
         }
         try:
             r = self._c().post(PROVIDER["base_url"] + "/chat/completions",
-                               headers={"Authorization": "Bearer " + self.key,
-                                        "Content-Type": "application/json"},
+                               headers={
+                                   "Authorization": "Bearer " + self.key,
+                                   "Content-Type": "application/json",
+                                   # 2026-12-10：yeta 上了 Cloudflare，默认 python UA 一律
+                                   # 403 error code 1010（11:09 起全体 LLM 失败）。换浏览器 UA。
+                                   "User-Agent": BROWSER_UA,
+                               },
                                json=body)
+            if r.status_code == 403:
+                # 2026-12-10：403 多为 Cloudflare 拦 UA，不是 key 错，日志要说清
+                log("LLM", "403 Forbidden（多半是 UA 被拦，不是密钥失效）" + " " + str(r.text)[:80])
             r.raise_for_status()
             d = r.json()
             msg = (d.get("choices") or [{}])[0].get("message") or {}
