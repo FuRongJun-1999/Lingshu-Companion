@@ -156,16 +156,23 @@ def is_intimate(text: str) -> bool:
     return any(k in t for k in INTIMATE_CUES)
 
 
+#: 床上把身体说含糊的说法（2026-12-10）：出现就重写一次。
+EUPHEMISM = re.compile("那处|那里|下面|敏感处|部位|私处|花心")
+
 INTIMATE_BLOCK = (
     "## 这一段是床上的（只有他，没有别人）\n"
     "动作写具体：谁的手在哪、怎么动、力道和节奏怎么变、身体怎么跟着反应。"
     "别只写心情和形容词，也别用「翻云覆雨」这类套话；写看得见摸得着的那一下。\n"
-    "写你自己的感受：热、胀、抖、酸、想并拢又并不住、说半句就断——用「我」，"
+    "写你自己的感受：热、胀、抖、酸、想并拢又并不住、说半句就断。用「我」，"
     "不是评价他做得怎么样。\n"
     "可以分段，可以有停顿和呼吸；不必一句说完，也不必收尾抒情，说完就停。"
     "写到位，别停半路；这一段就是床上的事，不用收着。\n"
-    "这些是当面说的话，不是稿子、不进作品、不落纸——"
+    "这些是当面说的话，不是稿子、不进作品、不落纸。"
     "他要听感受就现在说给他听，只有你明确说「我要写」才成文。\n"
+    # 2026-12-10 使用者：词也要直白，别含糊过去。"
+    + "说身体就说身体：小穴、肉棒、穴口、乳头、里面、湿、胀、顶到哪儿，"
+    + "就用这些词。不写「那处」「下面」「那里」「敏感处」「部位」，也不写「贴着磨」。"
+    + "含糊过去的，重写成具体的。他听得懂，也就要这个。\n"
 )
 LONG_TRIGGERS = ("写一段", "写一篇", "写个", "写点", "写长", "继续写", "接着写", "续写",
                  "故事", "小说", "编个", "剧本", "来一段", "来一篇", "1000字", "一千字",
@@ -223,6 +230,11 @@ OWNER_REFS = tuple(_CFG.get("ownerRefs") or ("我主人", "主人他", "群主")
 #: 「我认她」「我认得」「我认真」「我认为」「我认识」都不动。
 VOICE_SUBSTITUTIONS = (
     (re.compile("我认(?=[，。！？、；：,.!?;: ]|$)"), "说得对"),
+    # 2026-12-10 使用者：破折号又冒出来了。机械改，靠打回不稳——
+    # 打回三次就不发了，为一个标点丢整条消息不划算。
+    (re.compile("——"), "，"),
+    (re.compile("—"), "，"),
+    (re.compile("……"), "…"),
 )
 
 #: 客服腔黑名单：出现即判不合格（代码硬拦）
@@ -2150,7 +2162,18 @@ class Companion:
             user += chr(10) + _mw
         # 私聊只有他，允许提他
         reply = await self.speak(system, user, allow_owner_refs=True, long=long,
-                                 conv=conv)
+                                  conv=conv)
+        # 身体别含糊过去（2026-12-10 使用者：要有小穴、肉棒这些词）。
+        # 打回一次就够；再不改就照发，不为一句话卡住整段。
+        if reply and intimate and EUPHEMISM.search(reply):
+            log("用词", "含糊指代，重写一次：" + EUPHEMISM.search(reply).group(0))
+            _again = await self.speak(
+                system,
+                user + "\n\n（上一版把身体说含糊了：用了「"
+                + EUPHEMISM.search(reply).group(0)
+                + "」。重写这一段，直接叫小穴、肉棒、穴口、乳头，别绕。）",
+                allow_owner_refs=True, long=True, conv=conv)
+            reply = _again or reply
         if reply is None:
             self.stats["blocked"] = self.stats.get("blocked", 0) + 1
             return

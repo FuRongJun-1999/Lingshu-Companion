@@ -1743,3 +1743,22 @@ def test_intimate_never_saved_as_a_work():
     src = inspect.getsource(q.Companion.handle_private)
     assert "if long and not intimate:" in src, "亲密档必须绕开存稿"
     assert "不是稿子" in q.INTIMATE_BLOCK
+
+
+def test_dash_is_rewritten_not_left():
+    """破折号机械改成逗号（2026-12-10 使用者：破折号又冒出来了）。"""
+    out = q.finalize_reply("嗯——不是躲——是腰自己塌下去", keep_nl=True)
+    assert "—" not in out
+    assert "嗯，不是躲，是腰自己塌下去" == out or "嗯，不是躲" in out
+
+
+def test_intimate_lexicon_is_required_and_euphemism_detected():
+    """要直白用词；含糊指代会被认出并重写一次（2026-12-10）。"""
+    for w in ("小穴", "肉棒", "穴口"):
+        assert w in q.INTIMATE_BLOCK, "提示里要点名这些词"
+    assert q.EUPHEMISM.search("蹭到你那处")
+    assert q.EUPHEMISM.search("下面湿了")
+    assert not q.EUPHEMISM.search("穴口贴着蹭")
+    import inspect
+    src = inspect.getsource(q.Companion.handle_private)
+    assert "EUPHEMISM.search(reply)" in src, "要有兜底重写"
