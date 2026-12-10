@@ -155,6 +155,26 @@ INTIMATE_CUES = (
 INTIMATE_TTL_MIN = 45
 
 
+#: 判「同一场里自己刚说的」用：节点 id 里带 epoch，形如 qq_priv_<秒>_<尾号>。
+RECENT_SELF_MIN = 45
+
+
+def _drop_recent_dialog(mems: list) -> list:
+    """排掉近 RECENT_SELF_MIN 分钟内的对话节点（自反式检索会把错答锁死）。"""
+    cut = time.time() - RECENT_SELF_MIN * 60
+    out = []
+    for m in mems or []:
+        nid = str((m or {}).get("id") or "")
+        if nid.startswith("qq_priv_"):
+            try:
+                if float(nid.split("_")[2]) > cut:
+                    continue
+            except Exception:
+                pass
+        out.append(m)
+    return out
+
+
 def is_intimate(text: str) -> bool:
     """这句是不是在说床上的事。只看字面线索，不猜。"""
     t = str(text or "")
@@ -2138,11 +2158,15 @@ class Companion:
         # 「脑子里还摊着半边稿子」），检索时一并排掉。
         mems = self.mem.search(text, k=4, allow_private=True,
                                     exclude_tags=("对话", "写的东西"))
+        # 2026-12-10：她上一轮的原话会被存成对话节点，再被检索回来当「以前也这么说」，
+        # 说错一次就锁死（她 16:23 说了稿子，之后每轮都在写字台前）。
+        # 同一场里自己刚说的不算「以前的类似经历」：近 45 分钟的对话节点排掉。
+        mems = _drop_recent_dialog(mems)
         hist = self.history.render(conv)
         system = build_system(self.soul, "\n\n".join(
             p for p in [self.self_block(
                             "private" if conv.startswith("private:") else "group"),
-                        self.recall_block(conv, text),
+                        ("" if intimate else self.recall_block(conv, text)),
                         self.corpus.block(text),
                         fmt_mem(mems, self.trust,
                                 audience="private" if conv.startswith("private:") else "group"),

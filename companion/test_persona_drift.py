@@ -1777,3 +1777,21 @@ def test_private_search_skips_old_work_nodes():
     import inspect
     src = inspect.getsource(q.Companion.handle_private)
     assert '"写的东西"))' in src
+
+
+def test_recent_self_dialog_is_not_fed_back():
+    """同一场里自己刚说的对话节点不喂回，免把错答锁死（2026-12-10）。"""
+    import time as _t
+    now = int(_t.time())
+    mems = [{"id": "qq_priv_" + str(now) + "_2383", "content": "稿子"},
+            {"id": "qq_priv_" + str(now - 3 * 3600) + "_2383", "content": "三小时前"},
+            {"id": "mem_abc", "content": "自我槽位"}]
+    kept = q._drop_recent_dialog(mems)
+    assert [m["id"] for m in kept] == [mems[1]["id"], "mem_abc"]
+
+
+def test_intimate_skips_old_ledger():
+    """亲密档不翻旧账：另一场的口气不往床上带。"""
+    import inspect
+    src = inspect.getsource(q.Companion.handle_private)
+    assert '"" if intimate else self.recall_block' in src
