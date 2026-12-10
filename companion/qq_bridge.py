@@ -237,14 +237,38 @@ def _personalize(value: str) -> str:
 
 
 # ─────────────────────────── 密钥 ───────────────────────────
-def load_key(ref: str) -> str:
-    """密钥来源：先系统环境变量同名，再 credentials 的 refs（2026-12-10）。
-    官方 DeepSeek 的 key 就放在系统环境变量 DEEPSEEK_API_KEY 里，
-    不必再往 credentials 抄一份。
+def _env_anywhere(name: str) -> str:
+    """先看进程环境，再直接读 Windows 注册表里的系统/用户环境变量。
+    2026-12-10：key 存在系统环境变量里，但桥是由一个起得比它早的 shell 拉起的，
+    子进程继承不到；启动脚本又没有设置它，于是每次都读不到。这里补上注册表这条路。
     """
-    env = os.environ.get(ref)
-    if env:
-        return str(env)
+    val = os.environ.get(name)
+    if val:
+        return str(val)
+    if os.name != "nt":
+        return ""
+    try:
+        import winreg
+        for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(root,
+                        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+                        if root == winreg.HKEY_LOCAL_MACHINE else r"Environment") as k:
+                    got, _t = winreg.QueryValueEx(k, name)
+                    if got:
+                        return str(got)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return ""
+
+
+def load_key(ref: str) -> str:
+    """密钥来源：环境变量（含注册表里的系统/用户变量）→ credentials 的 refs。"""
+    val = _env_anywhere(ref)
+    if val:
+        return val
     import yaml
     doc = yaml.safe_load(CRED_PATH.read_text(encoding="utf-8"))
     val = (doc.get("refs") or {}).get(ref)

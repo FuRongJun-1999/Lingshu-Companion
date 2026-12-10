@@ -1683,3 +1683,12 @@ def test_batch_defaults_to_not_replying():
     assert 'data.get("reply_want")' in src
     assert '_want != "yes"' in src
     assert "reply_want 默认 no" in src
+
+
+def test_key_falls_back_to_windows_registry(monkeypatch):
+    """进程环境里没有，也能从系统/用户环境变量（注册表）读到（2026-12-10）。"""
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    if q.os.name != "nt":
+        return
+    got = q._env_anywhere("DEEPSEEK_API_KEY")
+    assert got.startswith("sk-"), "系统环境变量里应该能取到官方 key"
