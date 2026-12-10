@@ -1030,7 +1030,7 @@ def test_speak_rejects_the_line_she_just_said(tmp_path):
     c.history = q.History(tmp_path / "h.json")
     c.history.add("group:1", "你是猫吗", "猫哪会写稿")
 
-    async def rev(text, allow_owner_refs=False, nl_ok=False):
+    async def rev(text, allow_owner_refs=False, nl_ok=False, allow_private_notes=False):
         return True, ""
 
     c.review_output = rev
@@ -1834,3 +1834,13 @@ def test_qq_content_does_not_drive_the_pet():
     src = inspect.getsource(q.build_speaker)
     assert 'if not _CFG_BODY.get("enabled"):' in src
     assert q.build_speaker() is None, "默认就该是断开"
+
+
+def test_review_does_not_treat_private_chat_as_privacy_breach():
+    """验收按场景分口径：私聊里他俩的事不算 A 条（2026-12-11 奇怪的拒绝）。"""
+    import inspect
+    src = inspect.getsource(q.Companion.review_output)
+    assert "allow_private_notes" in src
+    assert "这一段是私聊，他们两个人之间的事不算 A 条" in src
+    speak_src = inspect.getsource(q.Companion.speak)
+    assert 'allow_private_notes=(conv or "").startswith("private:")' in speak_src
