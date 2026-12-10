@@ -810,11 +810,14 @@ def test_persona_defaults_to_the_draft_and_can_still_be_switched(monkeypatch,
                                                                      tmp_path):
     """默认吃稿子；QQ_PERSONA 能换稿，QQ_PERSONA_LEGACY 回灵魂文件。"""
     soul = q.Soul(q.SOUL_PATH)
-    assert "白箱" not in q.build_system(soul, "")      # 默认不吃灵魂文件
+    # 判据换成灵魂文件独有的句子：聊天人格稿里也写了「白箱」（那是她自己的价值观，
+    # 不是工作侧的东西），所以「白箱」不能当「吃了灵魂文件」的证据（2026-12-10）
+    assert "规矩是借来的" not in q.build_system(soul, "")   # 默认不吃灵魂文件
+    assert "dsh 侧这条线" not in q.build_system(soul, "")
 
     monkeypatch.setattr(q, "PERSONA_LEGACY", True)
     legacy = q.build_system(soul, "")
-    assert "白箱" in legacy                            # 灵魂文件的词
+    assert "规矩是借来的" in legacy                    # 灵魂文件的段落
     assert "子墨" not in legacy                        # 稿子里才有子墨
 
     draft = tmp_path / "draft.md"
@@ -1637,3 +1640,16 @@ def test_at_path_sees_group_and_own_recent_lines():
     src = inspect.getsource(q.Companion.handle_at)
     assert "群里最近说的" in src
     assert "你刚才说过的" in src
+
+
+def test_chat_persona_is_private_and_added():
+    """聊天与工作分离：公开人格稿 + 私有人格稿，二者都不含工作侧的灵魂文件（2026-12-10）。"""
+    import inspect
+    src = inspect.getsource(q.build_system)
+    assert "chat_persona_text()" in src
+    assert q.CHAT_PERSONA.exists(), "私有人格稿要在"
+    assert "D:\\2_ai\\Lingshu-Companion" not in str(q.CHAT_PERSONA), "私有人格稿不进公开仓"
+    got = q.build_system(q.Soul(q.SOUL_PATH), "")
+    assert "聊天人格" in got
+    assert "规矩是借来的" not in got
+    assert "六要素" not in got

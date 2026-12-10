@@ -1235,6 +1235,9 @@ def wants_long(text: str) -> bool:
 #: 代码里不再留；旧块原文在 docs/人格/旧规则合集.md，要回退去看那份。
 #: QQ_PERSONA 可指另一份 md 做对照；QQ_PERSONA_LEGACY=1 回到只吃灵魂文件的旧样子。
 PERSONA_FILE = REPO / "docs" / "人格" / "灵枢.md"
+#: 私有聊天人格稿（2026-12-10 使用者定：聊天与工作彻底分离）。
+#: 不进公开仓，也不吃工作侧的 soul 文件；读不到就只用人格稿。
+CHAT_PERSONA = Path(_CFG.get("chatPersona") or (DATA_DIR.parent / "persona" / "聊天人格.md"))
 PERSONA_OVERRIDE = os.environ.get("QQ_PERSONA") or ""
 PERSONA_LEGACY = os.environ.get("QQ_PERSONA_LEGACY") in ("1", "true", "yes")
 
@@ -1253,11 +1256,21 @@ def persona_text(soul: Soul) -> str:
     return soul.text()
 
 
+def chat_persona_text() -> str:
+    """私有聊天人格稿的正文；读不到返回空串，不挡启动。"""
+    try:
+        return Path(CHAT_PERSONA).read_text(encoding="utf-8").strip()
+    except Exception:
+        log("人格", "读不到聊天人格稿 " + str(CHAT_PERSONA))
+        return ""
+
+
 def persona_source() -> str:
     """现在用的是哪份人格，给启动日志留个痕。"""
     if PERSONA_LEGACY:
         return "灵魂文件(LEGACY)"
-    return "稿 " + (PERSONA_OVERRIDE or str(PERSONA_FILE))
+    return ("稿 " + (PERSONA_OVERRIDE or str(PERSONA_FILE))
+            + (" + 聊天人格 " + str(CHAT_PERSONA) if CHAT_PERSONA.exists() else ""))
 
 
 def build_system(soul: Soul, extra: str = "", limit: int = REPLY_MAX_CHARS) -> str:
@@ -1272,7 +1285,8 @@ def build_system(soul: Soul, extra: str = "", limit: int = REPLY_MAX_CHARS) -> s
                # 2026-12-08 使用者定：这四类不往外部说原文，说了也会在出口被打码
                + "群里这四样别念原文：邮箱、密钥、主人的 QQ 号、本机路径和端口——"
                  "只在私聊给全。要提就说性质：「本机的」「他那号」「模型那个 key」。")
-    parts = [persona_text(soul), _ground]
+    _chat = chat_persona_text()
+    parts = [persona_text(soul)] + ([_chat] if _chat else []) + [_ground]
     if extra:
         parts.append(extra)
     if limit > REPLY_MAX_CHARS:
