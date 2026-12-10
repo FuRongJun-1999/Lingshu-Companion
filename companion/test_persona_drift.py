@@ -1712,3 +1712,10 @@ def test_intimate_block_reaches_private_prompt_only():
     assert "INTIMATE_BLOCK" not in hg, "群里不许出现这段"
     assert "动作写具体" in q.INTIMATE_BLOCK
     assert "写你自己的感受" in q.INTIMATE_BLOCK
+
+
+def test_intimate_block_has_no_hedging():
+    """这一段就是床上的事，不许再塞「到不了就说没到」这种打折扣的话（2026-12-10）。"""
+    assert "不用收着" in q.INTIMATE_BLOCK
+    assert "别演" not in q.INTIMATE_BLOCK
+    assert "没到" not in q.INTIMATE_BLOCK
