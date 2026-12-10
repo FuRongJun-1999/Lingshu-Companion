@@ -1609,3 +1609,31 @@ def test_muted_group_send_is_not_reported_as_sent():
     c.bot = B()
     assert asyncio.run(c.deliver("第一句。第二句", group="1")) == "failed"
     assert asyncio.run(c.deliver("第一句。第二句", private="1")) == "text"
+
+
+def test_said_ledger_survives_compression(tmp_path, monkeypatch):
+    """她说的话单独立账：history 压缩削掉后仍能在 4 小时窗口内判重（2026-12-10）。"""
+    import json as _j, time as _t
+    monkeypatch.setattr(q, "DATA_DIR", tmp_path)
+    class H:
+        def conv(self, k): return {"rounds": [], "digest": ""}
+    c = object.__new__(q.Companion)
+    c.history = H()
+    conv = "group:1"
+    with open(tmp_path / "qq_said.jsonl", "a", encoding="utf-8") as f:
+        f.write(_j.dumps({"ts": _t.time() - 7200, "conv": conv,
+                          "text": "分层存，原话一份摘要一份"}, ensure_ascii=False) + chr(10))
+        f.write(_j.dumps({"ts": _t.time() - 5 * 3600, "conv": conv,
+                          "text": "很早的一句"}, ensure_ascii=False) + chr(10))
+    got = c.said_recent(conv)
+    assert "分层存，原话一份摘要一份" in got, "两小时前的要留着"
+    assert "很早的一句" not in got, "超出 4 小时窗口的要丢掉"
+    assert asyncio.run(c.dup_reason("存的时候分层放，原话一份摘要一份", conv)), "换词重说也要撞"
+
+
+def test_at_path_sees_group_and_own_recent_lines():
+    """@ 路径要看得见群里刚说的和她说过的（2026-12-10）。"""
+    import inspect
+    src = inspect.getsource(q.Companion.handle_at)
+    assert "群里最近说的" in src
+    assert "你刚才说过的" in src

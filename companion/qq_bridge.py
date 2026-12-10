@@ -96,6 +96,9 @@ SELF_SLOT_PREFIX = "自我:"
 
 HISTORY_MAX_TOK = 100_000   # 上下文总上限（2026-12-02 使用者定）
 DIGEST_MAX_CHARS = 3000     # 摘要段注入上限（超出留最新的一段）
+#: 判重窗口按时间算（2026-12-10）：按条数算会被压缩削没，群里半小时就复读。
+DUP_WINDOW_HOURS = 4.0
+
 HISTORY_KEEP_ROUNDS = 20    # 原文保留最近 20 次回复；更早的压缩成摘要
 
 MEM_ITEM_CHARS = 400        # 单条记忆注入上限
@@ -2289,12 +2292,57 @@ class Companion:
         log("回忆", "翻了 " + str(len(got)) + " 段")
         return out or said
 
+    def log_said(self, conv: str, text: str) -> None:
+        """她说过的每一句单独落账（2026-12-10）。
+
+        不落这里，判重只能看 history 的尾部 10 轮，而 history 每个批次都压缩，
+        半小时就把她刚说过的话削出窗口——群里复读就是这么来的。
+        """
+        try:
+            p = DATA_DIR / "qq_said.jsonl"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with open(p, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"ts": time.time(), "conv": str(conv),
+                                    "text": str(text or "")}, ensure_ascii=False) + chr(10))
+        except Exception as e:
+            log("台账", "落账失败 " + type(e).__name__)
+
+    def said_recent(self, conv: str, hours: float = None, limit: int = 60) -> list:
+        """窗口内她说过的句子（按时间，不按条数）。"""
+        hours = DUP_WINDOW_HOURS if hours is None else hours
+        cut = time.time() - hours * 3600
+        out = []
+        try:
+            p = DATA_DIR / "qq_said.jsonl"
+            if not p.exists():
+                return out
+            with open(p, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                    except Exception:
+                        continue
+                    if str(r.get("conv")) == str(conv) and float(r.get("ts", 0)) >= cut:
+                        out.append(str(r.get("text") or ""))
+        except Exception:
+            pass
+        return out[-limit:]
+
     async def recent_voices(self, conv: str, n: int = 10) -> list:
-        """本会话她最近说过的话，用来判撞车。"""
+        """本会话她最近说过的话，用来判撞车。
+
+        台账（按 4 小时时间窗，抗历史压缩）与 history 尾部取并集。
+        只靠 history 不行：每个批次都压缩，半小时就把刚说过的话削出窗口。
+        """
         if not conv:
             return []
         rounds = (self.history.conv(conv).get("rounds") or [])[-n:]
-        return [str(r) for _u, r in rounds]
+        out = self.said_recent(conv)
+        for _u, _r in rounds:
+            if str(_r) not in out:
+                out.append(str(_r))
+        return out
+
 
     def _sweep_voice(self, keep_hours: float = 24.0) -> None:
         """清掉过期语音文件（2026-12-08）：没有回收，发一条留一条，一天能堆上百兆。"""
@@ -2351,6 +2399,7 @@ class Companion:
                     _r = await self.bot.send_private(private, _piece, reply_to=_rt)
                 # 协议端 failed 不算发出（禁言时 retcode=100 result=120）
                 if str((_r or {}).get("status") or "") != "failed":
+                    self.log_said("group:" + str(group) if group else "private:" + str(private), _piece)
                     _ok_any += 1
             except Exception as e:
                 log("发送失败", type(e).__name__ + ": " + str(e)[:80])
@@ -2578,7 +2627,21 @@ class Companion:
                             fmt_mem(mems, self.trust,
                                     audience="private" if conv.startswith("private:") else "group"),
                             hist] if p))
-        user = ("## 有人在群里 @ 你\n"
+        # @ 路径原来只喂那一句 @ 的话，群友刚在聊什么她一概不知道（2026-12-10），
+        # 回出来就跟上一句不搭。补上这个群最近 10 条。
+        _recent = [m for m in self.daylog if str(m.get("g")) == str(g)][-10:]
+        _ctx = ""
+        if _recent:
+            _ctx = ("## 群里最近说的（你可能没看见，参考一下）\n"
+                    + "\n".join(str(m.get("nick")) + "：" + str(m.get("text"))[:60]
+                                for m in _recent if str(m.get("qq")) != str(item.get("qq")))
+                    + "\n\n")
+        # 让她先看见自己刚说过什么：换个词重说一遍就是复读（2026-12-10）
+        _said = self.said_recent(conv, limit=8)
+        if _said:
+            _ctx += ("## 你刚才说过的（别再换个词重说一遍）\n"
+                     + "\n".join("- " + s[:60] for s in _said) + "\n\n")
+        user = (_ctx + "## 有人在群里 @ 你\n"
                 + item.get("nick") + "(" + item.get("qq") + "): " + text
                  + "\n\n直接回他一句。"
                  # 2026-12-09 使用者原话：一句回话只说一件事，以自己的感受说，
@@ -2590,6 +2653,11 @@ class Companion:
         _mw = self.mood.word() if getattr(self, "mood", None) else ""
         if _mw:
             user += chr(10) + _mw
+        # 同一件事她也得看见自己刚怎么说过的（2026-12-10）
+        _said = self.said_recent(conv, limit=8)
+        if _said:
+            user = ("## 你刚才说过的（别再换个词重说一遍）\n"
+                    + "\n".join("- " + s[:60] for s in _said) + "\n\n" + user)
         # 只有__OWNER__本人 @ 她时，才允许回复里提到他
         reply = await self.speak(
             system, user, allow_owner_refs=(str(item.get("qq") or "") == OWNER_QQ), conv=conv)
