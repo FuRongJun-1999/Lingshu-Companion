@@ -3527,7 +3527,7 @@ async def main():
     log("启动", "灵魂 " + str(len(c.soul.text())) + " 字 · 库 " + str(LIB_ROOT))
     log("启动", "模型 " + PROVIDER["model"] + " @ " + PROVIDER["base_url"]
         + " · key " + PROVIDER["key_ref"]
-        + ("（环境变量）" if os.environ.get(PROVIDER["key_ref"]) else "（credentials）"))
+        + ("（系统环境变量）" if _env_anywhere(PROVIDER["key_ref"]) else "（credentials）"))
     log("启动", "人格 " + persona_source() + " · "
         + str(len(persona_text(c.soul)) + len(chat_persona_text())) + " 字")
     log("规则", "私聊仅 " + OWNER_QQ + " · 群每 " + str(GROUP_WINDOW)
