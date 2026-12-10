@@ -1692,3 +1692,23 @@ def test_key_falls_back_to_windows_registry(monkeypatch):
         return
     got = q._env_anywhere("DEEPSEEK_API_KEY")
     assert got.startswith("sk-"), "系统环境变量里应该能取到官方 key"
+
+
+def test_intimate_cues_do_not_false_positive():
+    """只认明确线索：亲爱的/亲一下 不算床上（2026-12-10）。"""
+    assert q.is_intimate("我们做爱吧")
+    assert q.is_intimate("想要你")
+    assert not q.is_intimate("亲爱的，今天累不累"), "「亲爱的」里的亲不能误判"
+    assert not q.is_intimate("帮我看看这个报错")
+    assert not q.is_intimate("亲一下"), "含糊的「亲一下」不算"
+
+
+def test_intimate_block_reaches_private_prompt_only():
+    """亲密块只在私聊、且沾到床上时才加；群路径不带。"""
+    import inspect
+    hp = inspect.getsource(q.Companion.handle_private)
+    assert "INTIMATE_BLOCK" in hp and "is_intimate(text)" in hp
+    hg = inspect.getsource(q.Companion.handle_group)
+    assert "INTIMATE_BLOCK" not in hg, "群里不许出现这段"
+    assert "动作写具体" in q.INTIMATE_BLOCK
+    assert "写你自己的感受" in q.INTIMATE_BLOCK
