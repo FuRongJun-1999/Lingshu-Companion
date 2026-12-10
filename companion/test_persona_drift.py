@@ -1762,3 +1762,18 @@ def test_intimate_lexicon_is_required_and_euphemism_detected():
     import inspect
     src = inspect.getsource(q.Companion.handle_private)
     assert "EUPHEMISM.search(reply)" in src, "要有兜底重写"
+
+
+def test_intimate_mode_survives_body_words():
+    """身体词也算亲密线索，一场里不会中途掉出来（2026-12-10）。"""
+    assert q.is_intimate("（我帮你擦擦小穴口，里面还在流着）")
+    assert q.is_intimate("肉棒继续摩擦")
+    assert not q.is_intimate("你进来吧"), "「进来」容易误判，不该收"
+    assert q.INTIMATE_TTL_MIN >= 45, "15 分钟太短，一场没完就掉档"
+
+
+def test_private_search_skips_old_work_nodes():
+    """私聊检索不喂「写的东西」节点，免她又被按回写字台（2026-12-10）。"""
+    import inspect
+    src = inspect.getsource(q.Companion.handle_private)
+    assert '"写的东西"))' in src

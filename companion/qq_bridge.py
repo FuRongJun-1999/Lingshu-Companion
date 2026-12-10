@@ -142,12 +142,17 @@ LONG_MAX_CHARS = 1000
 #: 私聊里沾到床上的话（2026-12-10 使用者定：多带直白的动作，写自己的感受）。
 #: 只认明确的词，别用「亲」「摸」这种日常也常见的字，否则「亲爱的」就误判。
 INTIMATE_CUES = (
+    # 2026-12-10 补：原来只认动作词，「擦擦小穴口」「里面还在流着」都没命中，
+    # 一场里中途掉出亲密档，她就回去坐椅子摊稿子了。身体词也算线索。
     "做爱", "操", "插", "射", "舔", "含住", "硬", "湿了", "高潮", "呻吟",
     "脱", "裸", "胸", "腿间", "下面", "想要你", "自己摸", "上床", "床上",
     "身体给你", "要我", "腰", "喘",
+    "小穴", "穴口", "肉棒", "乳头", "阴", "骚", "穴", "含着", "顶着",
+    "流着", "擦擦",
 )
 #: 沾上之后保持多久（分钟）：一场里不必每句都重新命中关键词。
-INTIMATE_TTL_MIN = 15
+#: 一场常常半小时以上，15 分钟太短会中途掉出亲密档（2026-12-10 改 45）。
+INTIMATE_TTL_MIN = 45
 
 
 def is_intimate(text: str) -> bool:
@@ -2129,8 +2134,10 @@ class Companion:
         intimate = (time.time() - _im_at) < INTIMATE_TTL_MIN * 60
         if intimate:
             long = True        # 放长，别一句话说不完
+        # 2026-12-10：过去的「写的东西」节点会把她按回写字台（她后来说
+        # 「脑子里还摊着半边稿子」），检索时一并排掉。
         mems = self.mem.search(text, k=4, allow_private=True,
-                                    exclude_tags=("对话",))
+                                    exclude_tags=("对话", "写的东西"))
         hist = self.history.render(conv)
         system = build_system(self.soul, "\n\n".join(
             p for p in [self.self_block(
