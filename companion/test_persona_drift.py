@@ -1826,3 +1826,11 @@ def test_nightly_note_person_is_on_trust():
     src = inspect.getsource(q.Companion)
     assert "self.trust.note_person(" in src
     assert "self.note_person(" not in src.replace("self.trust.note_person(", "")
+
+
+def test_qq_content_does_not_drive_the_pet():
+    """QQ 的内容不走桌宠：默认不接线，只有 body.enabled 显式 true 才接（2026-12-11）。"""
+    import inspect
+    src = inspect.getsource(q.build_speaker)
+    assert 'if not _CFG_BODY.get("enabled"):' in src
+    assert q.build_speaker() is None, "默认就该是断开"

@@ -3629,8 +3629,12 @@ def selftest():
 
 # ─────────────────────────── 主循环 ───────────────────────────
 def build_speaker():
-    """QQ 回复 → 桌面形象。配置里 body.enabled=false 就不接线。"""
-    if _CFG_BODY.get("enabled") is False:
+    """QQ 回复 → 桌面形象。
+
+    2026-12-11 使用者定：QQ 的内容不走桌宠播放。语音桥先断开——
+    直播与直接调用桌宠才用形象；这里默认不接线，body.enabled 显式 true 才接。
+    """
+    if not _CFG_BODY.get("enabled"):
         return None
     try:
         from qq_body import QQBody
