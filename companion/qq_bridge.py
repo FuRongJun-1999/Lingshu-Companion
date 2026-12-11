@@ -1974,27 +1974,24 @@ def _at_name(text: str) -> str:
 def is_at_me(msg, text: str = "") -> bool:
     """她是不是被叫的那个人。
 
-    顺序要紧：
-      ① 真 at 段指向她 → 是
-      ② 真 at 段指向别人 → 不是（哪怕正文里提到她的名字）
-      ③ 手打「@名字」→ 只认名字是她
-      ④ 没有 @ → 以她的名字开头，或正文含「九曦 / 朝凤」
+    顺序要紧（2026-12-11 修：原来会把 @ 别人的当成 @ 自己）：
+      ① 有 at 段 → 只看它指向谁：指向她才是；指向别人、或 qq 取不到，都不是。
+         （取不到也不能往下按名字猜——那正是「@ 别人却回她」的来源）
+      ② 手打「@名字」→ 只认名字是她
+      ③ 没有 @ → 以她的名字开头才算；正文中间提到名字是「在说她」，不是「在叫她」
     """
     if isinstance(msg, dict):
         msg = [msg]
     at_me = False
-    at_other = False
+    at_any = False
     for seg in (msg or []):
         if isinstance(seg, dict) and seg.get("type") == "at":
+            at_any = True
             qq = str((seg.get("data") or {}).get("qq") or "")
             if qq == SELF_QQ:
                 at_me = True
-            elif qq:
-                at_other = True
-    if at_me:
-        return True
-    if at_other:
-        return False
+    if at_any:
+        return at_me
 
     t = (text or "").strip()
     if t.startswith("@"):
@@ -2002,9 +1999,7 @@ def is_at_me(msg, text: str = "") -> bool:
         if not name:
             return False
         return any(name.startswith(k) or k in name for k in MENTION_PREFIX)
-    if any(t.startswith(k) for k in MENTION_PREFIX):
-        return True
-    return any(k in t for k in ("九曦", "朝凤"))
+    return any(t.startswith(k) for k in MENTION_PREFIX)
 
 
 def gid(ev) -> str:

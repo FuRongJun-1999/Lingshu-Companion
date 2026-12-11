@@ -1861,3 +1861,24 @@ def test_extract_images_from_onebot_segments():
            {"type": "image", "data": {"url": "https://x/y.png"}}]
     assert q.extract_images(seg) == ["https://x/y.png"]
     assert q.extract_images("纯文字") == []
+
+
+def test_at_someone_else_is_not_at_her():
+    """@ 别人不算 @ 她——哪怕正文提到她的名字（2026-12-11 群里的误回）。"""
+    S = q.SELF_QQ
+    at_her = [{"type": "at", "data": {"qq": S}}, {"type": "text", "data": {"text": " 在吗"}}]
+    at_other = [{"type": "at", "data": {"qq": "1186496974"}},
+                {"type": "text", "data": {"text": " 灵枢说得对"}}]
+    at_blank = [{"type": "at", "data": {"qq": ""}},
+                {"type": "text", "data": {"text": " 灵枢说得对"}}]
+    assert q.is_at_me(at_her, " 在吗") is True
+    assert q.is_at_me(at_other, " 灵枢说得对") is False, "指向别人就不该是她"
+    assert q.is_at_me(at_blank, " 灵枢说得对") is False, "qq 取不到不能退化成按名字猜"
+
+
+def test_mentioning_her_name_midway_is_not_calling_her():
+    """正文中间提到名字是「在说她」，不是「在叫她」。"""
+    assert q.is_at_me(None, "我觉得朝凤今天状态不对") is False
+    assert q.is_at_me(None, "灵枢你说呢") is True, "开头叫名字仍算（手打 @ 的兜底）"
+    assert q.is_at_me(None, "@灵枢 在吗") is True
+    assert q.is_at_me(None, "@苏清沐 你说呢") is False
