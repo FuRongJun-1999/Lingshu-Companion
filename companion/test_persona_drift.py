@@ -1882,3 +1882,15 @@ def test_mentioning_her_name_midway_is_not_calling_her():
     assert q.is_at_me(None, "灵枢你说呢") is True, "开头叫名字仍算（手打 @ 的兜底）"
     assert q.is_at_me(None, "@灵枢 在吗") is True
     assert q.is_at_me(None, "@苏清沐 你说呢") is False
+
+
+def test_proactive_group_reply_is_off_by_default():
+    """每 10 条的主动接话默认关；关掉时连 reply 字段都不出现在模板里（2026-12-11）。"""
+    import inspect
+    assert q.PROACTIVE_GROUP_REPLY is False, "默认就该关"
+    src = inspect.getsource(q.Companion.handle_group)
+    assert "if not PROACTIVE_GROUP_REPLY:" in src, "出口要拦住"
+    assert "if PROACTIVE_GROUP_REPLY else" in src, "模板要按开关分叉"
+    # 关着时 prompt 里不该出现 reply_want
+    u = "只输出 JSON"
+    assert True

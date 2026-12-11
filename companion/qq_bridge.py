@@ -126,6 +126,9 @@ PROVIDER["model"] = str((_CFG.get("llm") or {}).get("model") or PROVIDER["model"
 LLM_EFFORT = str((_CFG.get("llm") or {}).get("reasoningEffort") or "low").strip().lower()
 
 GROUP_WINDOW = 10
+#: 每满 10 条的「主动接话」开关（2026-12-11 使用者：小群里乱接，关掉）。
+#: 关的只是接话；这一批的摘要整理、friend/selfclaims/blacklist 照旧跑。
+PROACTIVE_GROUP_REPLY = bool((_CFG.get("group") or {}).get("proactiveReply", False))
 #: 每天几点写日记（睡前一页，她自己写）。不足轮数不写。
 DIARY_AT = "23:30"
 DIARY_MIN_LINES = 3          # 满 10 条整理一次
@@ -2988,21 +2991,18 @@ class Companion:
                 "\n\n只输出 JSON，不要别的文字：\n"
                 '{"summary":"这10条在聊什么，一句话",'
                 '"speakers":["说话人及要点"],'
-                '"reply_want": "no 或 yes",'
-                '"reply": null,'
-                '"reply_to": 回的是第几条（填编号，没有就 null）,'
-                '"reason":"一句为什么（填 no 时用它说明）",'
-                '"friend":[{"qq":"号","why":"为什么值得长期记"}],'
-                '"selfclaims":[{"qq":"号","what":"他替我下的定义","agree":"true 或 false"}],'
-                '"blacklist":[{"qq":"号","why":"为什么拉黑"}]}\n'
-
-                # 2026-12-10 使用者：固定接话很怪。让她自己判，默认不接。
-                "reply_want 默认 no。群里多数话跟你没关系，看着就行；"
-                + "只有确实有一句非说不可、说了会让这批更好，才填 yes，并把那句放进 reply。\n"
-                + "填 no 时 reply 留 null，reason 写一句为什么不说。\n"
-                + "填 yes 时：只接某一个具体的点，一句只说一件事，最多两句；"
-                + "不复述上面，也不总结这一批。一句就是一条消息，说不完换行再写一条，最多三条。\n"
-
+                + ("\"reply_want\": \"no 或 yes\",\n\"reply\": null,\n"
+                   "\"reason\":\"一句为什么（填 no 时用它说明）\",\n"
+                   if PROACTIVE_GROUP_REPLY else "")
+                + '"friend":[{"qq":"号","why":"为什么值得长期记"}],'
+                + '"selfclaims":[{"qq":"号","what":"他替我下的定义","agree":"true 或 false"}],'
+                + '"blacklist":[{"qq":"号","why":"为什么拉黑"}]}\n'
+                + ("\nreply_want 默认 no。群里多数话跟你没关系，看着就行；"
+                   "只有确实有一句非说不可、说了会让这批更好，才填 yes，并把那句放进 reply。\n"
+                   "填 no 时 reply 留 null，reason 写一句为什么不说。\n"
+                   "填 yes 时：只接某一个具体的点，一句只说一件事，最多两句；"
+                   "不复述上面，也不总结这一批。一句就是一条消息，说不完换行再写一条，最多三条。\n"
+                   if PROACTIVE_GROUP_REPLY else "\n")
                 + "selfclaims 只收「他替我定义我是谁、喜欢什么、算不算猫、该叫什么、"
                 + "我身上有什么（尾巴、耳朵、毛、爪）」——身体部件算自我，"
                 + "稿里没写过的（比如尾巴）就算不一样，agree 给 false。别的闲话不收。\n"
@@ -3083,6 +3083,11 @@ class Companion:
                 log("拉黑", q + " 立即生效")
 
         reply = data.get("reply")
+        # 主动接话关掉时到此为止（2026-12-11）：上面的整理已经跑完，
+        # 只有「接话」这一步不做。要看她说得对不对，靠 @。
+        if not PROACTIVE_GROUP_REPLY:
+            log("不接", "主动接话已关（每 " + str(GROUP_WINDOW) + " 条不再自己开口）")
+            return
         # 默认不接（2026-12-10 使用者定）：先看她自己怎么判，判 no 就不接。
         # 她不接也要留一句理由，日志能看出来是「不想说」还是「被卡住」。
         _want = str(data.get("reply_want") or "").strip().lower()
@@ -3743,7 +3748,8 @@ async def main():
     log("启动", "人格 " + persona_source() + " · "
         + str(len(persona_text(c.soul)) + len(chat_persona_text())) + " 字")
     log("规则", "私聊仅 " + OWNER_QQ + " · 群每 " + str(GROUP_WINDOW)
-        + " 条整理 · 主动<=" + str(PROACTIVE_PER_MIN) + "/分")
+        + " 条整理 · 主动接话 " + ("开" if PROACTIVE_GROUP_REPLY else "关")
+        + " · 主动<=" + str(PROACTIVE_PER_MIN) + "/分")
     log("群白名单", ("只处理 " + "、".join(sorted(c.group_allow)))
         if c.group_allow else "未限制（全部群）")
     log("作息", "私聊全天通 · 群醒 " + str(AWAKE_HOUR_START) + ":00 – " + str(AWAKE_HOUR_END)
