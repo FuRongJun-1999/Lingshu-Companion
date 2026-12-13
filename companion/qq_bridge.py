@@ -129,6 +129,10 @@ GROUP_WINDOW = 10
 #: 每满 10 条的「主动接话」开关（2026-12-11 使用者：小群里乱接，关掉）。
 #: 关的只是接话；这一批的摘要整理、friend/selfclaims/blacklist 照旧跑。
 PROACTIVE_GROUP_REPLY = bool((_CFG.get("group") or {}).get("proactiveReply", False))
+
+#: 群聊流水（qq_dialog_*）只留最近 7 日（2026-12-13 使用者定）。
+#: 群友说的话本来就不是知识源，留着只为这阵子还看得见；时间一过就清，控总量。
+GROUP_DIALOG_KEEP_DAYS = float((_CFG.get("group") or {}).get("dialogKeepDays", 7))
 #: 每天几点写日记（睡前一页，她自己写）。不足轮数不写。
 DIARY_AT = "23:30"
 DIARY_MIN_LINES = 3          # 满 10 条整理一次
@@ -501,7 +505,7 @@ class Memory:
         return self.get(node_id) is not None
 
     def search(self, query: str, k: int = 4, allow_private: bool = False,
-               exclude_tags=()):
+               exclude_tags=(), include_tags=()):
         cg = self.cg()
         if cg is None or not (query or "").strip():
             return []
@@ -520,6 +524,9 @@ class Memory:
             # 群对话原话单独一类（2026-12-07）：量最大、最贴题，
             # 混在记忆里会把人物树、好句全挤掉，她自己刚说的还会被原样抄回去。
             if exclude_tags and (set(exclude_tags) & tags):
+                continue
+            # 只取这几类（2026-12-13）：群里只要人物卡，别的类进来只会把话题带歪
+            if include_tags and not (set(include_tags) & tags):
                 continue
             if not allow_private and "private" in tags:
                 continue
@@ -2416,6 +2423,40 @@ class Companion:
                 "# 不适用条件：一句不成结论，要几条一起看")
         self.mem.write_index(nid, body, tags)
 
+    def prune_dialog(self, dry_run: bool = False) -> dict:
+        """群聊流水只留最近 GROUP_DIALOG_KEEP_DAYS 日（2026-12-13）。
+
+        群友说的话不是知识源，留久了只会把别的记忆挤出去、把索引撑大。
+        删掉的都是原始一句，人物卡上的印象不受影响（那走的是整理通道）。
+        """
+        root = Path(self.mem.root)
+        cutoff = time.time() - GROUP_DIALOG_KEEP_DAYS * 86400.0
+        gone = kept = 0
+        try:
+            for f in root.rglob("qq_dialog_*.md"):
+                stem = f.stem
+                ts = 0.0
+                for part in stem.split("_"):
+                    if len(part) == 13 and part.isdigit():
+                        ts = int(part) / 1000.0
+                        break
+                if not ts or ts >= cutoff:
+                    kept += 1
+                    continue
+                gone += 1
+                if not dry_run:
+                    try:
+                        f.unlink()
+                    except FileNotFoundError:
+                        pass
+        except Exception as e:
+            log("清理", "群流水失败 " + type(e).__name__ + ": " + str(e)[:100])
+            return {"ok": False, "gone": gone, "kept": kept}
+        if gone:
+            log("清理", "群流水超过 " + str(int(GROUP_DIALOG_KEEP_DAYS)) + " 日的删 " + str(gone)
+                + " 条，留 " + str(kept) + " 条" + ("（预演）" if dry_run else ""))
+        return {"ok": True, "gone": gone, "kept": kept}
+
 
     def open_events(self, qq: str = "") -> list:
         """未解除的人格事件（2026-12-07 使用者定：事件要靠对应事件解除，不是认几个词）。"""
@@ -2880,7 +2921,9 @@ class Companion:
         conv = "group:" + g
         text = item.get("text") or ""
         mems = self.mem.search(text, k=4, allow_private=True,
-                                    exclude_tags=("对话",))
+                                    exclude_tags=("对话",),
+                                    # 群里只认人物卡：群友说的话不是知识，检索其他类只会把话题带歪（2026-12-13）
+                                    include_tags=("person",))
         hist = self.history.render(conv)
         system = build_system(
             self.soul, "\n\n".join(
@@ -2974,7 +3017,9 @@ class Companion:
                          + sanitize(str(_m.get("text") or "")))
         convo = "\n".join(_rows)
         mems = self.mem.search(convo[:800], k=4, allow_private=True,
-                                exclude_tags=("对话",))
+                                exclude_tags=("对话",),
+                                # 群里只认人物卡：群友说的话不是知识，检索其他类只会把话题带歪（2026-12-13）
+                                include_tags=("person",))
         conv = "group:" + g
         hist = self.history.render(conv)
 
@@ -3544,6 +3589,16 @@ async def bucket_worker(c):
 
 
 
+async def dialog_prune_worker(c):
+    """每小时清一次超过保留期的群流水（2026-12-13）。"""
+    while True:
+        try:
+            c.prune_dialog()
+        except Exception as e:
+            log("清理失败", type(e).__name__ + ": " + str(e)[:100])
+        await asyncio.sleep(3600)
+
+
 async def event_worker(c):
     """人格事件的解除（2026-12-07）。
 
@@ -3762,6 +3817,7 @@ async def main():
     asyncio.create_task(sleep_worker(c))
     asyncio.create_task(bucket_worker(c))
     asyncio.create_task(reflect_worker(c))
+    asyncio.create_task(dialog_prune_worker(c))
     try:
         await c.bot.run()
     finally:

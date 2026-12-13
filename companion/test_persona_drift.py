@@ -1894,3 +1894,34 @@ def test_proactive_group_reply_is_off_by_default():
     # 关着时 prompt 里不该出现 reply_want
     u = "只输出 JSON"
     assert True
+
+
+def test_group_dialog_keeps_only_seven_days(tmp_path):
+    """群聊流水只留最近 7 日；更早的删掉（2026-12-13 使用者定）。"""
+    import time as _t
+    lib = tmp_path / "lib"
+    (lib / "contextual").mkdir(parents=True)
+    now = _t.time()
+    for days, name in ((1, "qq_dialog_%d_1004" % int((now - 86400) * 1000)),
+                       (8, "qq_dialog_%d_1004" % int((now - 8 * 86400) * 1000)),
+                       (30, "qq_dialog_%d_1004" % int((now - 30 * 86400) * 1000))):
+        (lib / "contextual" / (name + ".md")).write_text("---\nid: " + name + "\n---\n正文\n",
+                                                          encoding="utf-8")
+    c = object.__new__(q.Companion)
+    c.mem = q.Memory(str(lib))
+    assert q.GROUP_DIALOG_KEEP_DAYS == 7.0
+    dry = c.prune_dialog(dry_run=True)
+    assert dry["gone"] == 2 and dry["kept"] == 1, dry
+    real = c.prune_dialog()
+    assert real["gone"] == 2, real
+    left = [p.stem for p in (lib / "contextual").glob("qq_dialog_*.md")]
+    assert len(left) == 1, left
+
+
+def test_group_search_only_returns_person_cards():
+    """群里检索只认人物卡——群友说的话不是知识（2026-12-13）。"""
+    import inspect
+    src = inspect.getsource(q.Memory.search)
+    assert "include_tags" in src
+    for fn in (q.Companion.handle_at, q.Companion.handle_group):
+        assert 'include_tags=("person",)' in inspect.getsource(fn)
