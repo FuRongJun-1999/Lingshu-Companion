@@ -3818,7 +3818,7 @@ async def main():
     log("群白名单", ("只处理 " + "、".join(sorted(c.group_allow)))
         if c.group_allow else "未限制（全部群）")
     log("作息", "私聊全天通 · 群醒 " + str(AWAKE_HOUR_START) + ":00 – " + str(AWAKE_HOUR_END)
-        + ":00；睡眠期每 " + str(SLEEP_CONSOLIDATE_MIN) + " 分钟整理记忆"
+            + ":00；整理 醒着 " + str(AWAKE_CONSOLIDATE_MIN) + " / 睡着 " + str(SLEEP_CONSOLIDATE_MIN) + " 分钟"
         + "；当前 " + ("醒着" if is_awake() else "睡着"))
     asyncio.create_task(heartbeat(c))
     asyncio.create_task(at_worker(c))
