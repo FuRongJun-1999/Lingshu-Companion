@@ -81,6 +81,10 @@ SESSION = "qq-companion"
 AWAKE_HOUR_START = 8
 AWAKE_HOUR_END = 24         # 不含，即 08:00–23:59 醒着
 SLEEP_CONSOLIDATE_MIN = 30
+#: 白天整理间隔（2026-12-13 使用者提的问题）：夜里只在睡眠期整理，白天一整天不动，
+#: 结果群友白天问她和他们之间的事，人物卡还停在凌晨那次，她就忘了。
+#: 白天 20 分钟一次，够跟上对话；夜里仍按 SLEEP_CONSOLIDATE_MIN。
+AWAKE_CONSOLIDATE_MIN = 20
 #: 每日自我整理的时点（到点后当天只做一次）
 REFLECT_HOUR = 23
 #: 自我整理的类别 → 状态槽位名。槽位是「当前值 + 历史」的投影，
@@ -3256,9 +3260,13 @@ class Companion:
         return out[:600]
 
     async def consolidate(self):
-        """夜间整理群友发言：印象 / 约定 / 话题；不从入站消息推断自身偏好。"""
+        """整理群友发言：印象 / 约定 / 话题；不从入站消息推断自身偏好。
+
+        2026-12-13：白天也跑（AWAKE_CONSOLIDATE_MIN），不再只限睡眠期。
+        """
         now = time.time()
-        since = self.last_consolidate or (now - SLEEP_CONSOLIDATE_MIN * 60)
+        _gap = (SLEEP_CONSOLIDATE_MIN if not is_awake() else AWAKE_CONSOLIDATE_MIN) * 60
+        since = self.last_consolidate or (now - _gap)
         raw_batch = [m for m in self.daylog if m.get("ts", 0) > since]
         # 只认信任够的人（2026-12-05 使用者裁定）：不熟的人说的话不算记忆，
         # 否则群里谁都能往她的档位里灌一笔。friend 及以上才进材料，@ 过我的也留一条。
@@ -3662,17 +3670,19 @@ async def event_worker(c):
 
 
 async def sleep_worker(c):
-    """睡眠期每 30 分钟整理一次；醒着时待命不动。"""
+    """整理群友发言：醒着 20 分钟一次，睡着 30 分钟一次（2026-12-13）。
+
+    原来只在睡眠期跑，白天一整天空着——群友白天问她，人物卡却没有白天的内容。
+    """
     while True:
         await asyncio.sleep(60)
-        if is_awake():
-            continue
-        if time.time() - c.last_consolidate < SLEEP_CONSOLIDATE_MIN * 60:
+        gap = (SLEEP_CONSOLIDATE_MIN if not is_awake() else AWAKE_CONSOLIDATE_MIN) * 60
+        if time.time() - c.last_consolidate < gap:
             continue
         try:
             await c.consolidate()
         except Exception as e:
-            log("夜间整理失败", type(e).__name__ + ": " + str(e)[:120])
+            log("整理失败", type(e).__name__ + ": " + str(e)[:120])
 
 
 async def heartbeat(c):

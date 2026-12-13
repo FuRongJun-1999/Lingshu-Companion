@@ -1925,3 +1925,14 @@ def test_group_search_only_returns_person_cards():
     assert "include_tags" in src
     for fn in (q.Companion.handle_at, q.Companion.handle_group):
         assert 'include_tags=("person",)' in inspect.getsource(fn)
+
+
+def test_consolidate_runs_in_daytime_too():
+    """白天也整理群友发言——不然群友白天问她，人物卡还停在凌晨（2026-12-13）。"""
+    import inspect
+    assert q.AWAKE_CONSOLIDATE_MIN == 20
+    src = inspect.getsource(q.sleep_worker)
+    assert "is_awake()" in src and "AWAKE_CONSOLIDATE_MIN" in src
+    assert "if is_awake():\n        continue" not in src, "白天不该再直接跳过"
+    cons = inspect.getsource(q.Companion.consolidate)
+    assert "AWAKE_CONSOLIDATE_MIN" in cons, "since 的窗口也要按时段取"
