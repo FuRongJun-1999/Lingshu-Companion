@@ -179,15 +179,18 @@ def test_write_returns_not_ok_when_gate_refuses():
     assert res["ok"] is False and res["verdict"] == "DROP"
 
 
-def test_person_update_uses_engine_merge_not_handwritten():
-    """已存在的人走 reinforce（聚合行），不走自写的丢历史合并。"""
+def test_person_update_writes_into_short_tier():
+    """已存在的人：新观察进「刚刚」段，不再一路 Append 聚合行（2026-12-13）。"""
+    import person_memo as pm
     seen = {}
 
     class FakeMemory:
         def exists(self, nid):
             return True
-        def merge_into(self, nid, content):
-            seen["nid"], seen["content"] = nid, content
+        def get(self, nid):
+            return {"content": "# 功能名：群友 阿洄\n# 生效条件：QQ 333\n"}
+        def write_index(self, node_id=None, content=None, tags=None):
+            seen["nid"], seen["content"] = node_id, content
             return {"ok": True}
         def write(self, **kw):
             raise AssertionError("已存在的人不该再走新建")
@@ -200,6 +203,8 @@ def test_person_update_uses_engine_merge_not_handwritten():
     assert res["ok"] is True
     assert seen["nid"] == "person_qq_333"
     assert "把场面钉住" in seen["content"]
+    assert "## " + pm.SEC_SHORT in seen["content"], "要落到刚刚段"
+    assert len(pm.short_rows(seen["content"])) == 1
 
 
 def test_person_node_is_a_leaf_of_the_person_tree():
@@ -1936,3 +1941,27 @@ def test_consolidate_runs_in_daytime_too():
     assert "if is_awake():\n        continue" not in src, "白天不该再直接跳过"
     cons = inspect.getsource(q.Companion.consolidate)
     assert "AWAKE_CONSOLIDATE_MIN" in cons, "since 的窗口也要按时段取"
+
+
+def test_person_card_has_three_ticks():
+    """人物卡三层折叠：刚刚只留 10 条，今日/本周各 1 条（2026-12-13）。"""
+    import person_memo as pm
+    assert pm.SHORT_KEEP == 10
+    assert q.GROUP_WINDOW == pm.SHORT_KEEP, "短期条数要和群批次预算对齐"
+    body = "# 功能名：x\n"
+    for i in range(14):
+        body, _ = pm.append_short(body, "- 【%02d】第%d条" % (i, i))
+    assert len(pm.short_rows(body)) == 10, "超出 10 条要丢最老的"
+    out = pm.write_all(body, day=["- 【12-13】今天合起来"], week=["- 【滚动】最近七天"])
+    assert len(pm.short_rows(out)) == 0, "折完清空刚刚"
+    assert len(pm.day_rows(out)) == 1
+    assert len(pm.week_rows(out)) == 1
+
+
+def test_person_card_legacy_rows_migrate_into_today():
+    """旧的「- 【聚合 ...】」行没有段，第一次改写时要收进今日。"""
+    import person_memo as pm
+    body = "# 功能名：x\n\n- 【聚合 12-13 12:39】只说了一句\n"
+    head, sec = pm.split_body(body)
+    assert not any("聚合" in h for h in head), "旧行不该留在头部"
+    assert any("聚合" in r for r in sec[pm.SEC_DAY]), "旧行要进今日"

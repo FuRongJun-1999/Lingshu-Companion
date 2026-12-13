@@ -71,6 +71,9 @@ OWNER_NAME = str(_CFG.get("ownerName") or "主人")
 SELF_QQ = str(_CFG.get("selfQQ") or "")
 from corpus import Corpus
 from recall_dialog import recall as recall_dialog
+from person_memo import (SEC_DAY, SEC_SHORT, SEC_WEEK, append_short, day_rows,
+                         short_rows, split_body, strip_prefix, take_short,
+                         week_rows, write_all, write_sections)
 
 SESSION = "qq-companion"
 
@@ -85,6 +88,11 @@ SLEEP_CONSOLIDATE_MIN = 30
 #: 结果群友白天问她和他们之间的事，人物卡还停在凌晨那次，她就忘了。
 #: 白天 20 分钟一次，够跟上对话；夜里仍按 SLEEP_CONSOLIDATE_MIN。
 AWAKE_CONSOLIDATE_MIN = 20
+
+#: 人物卡折叠：每晚这个点把「刚刚」折成「今日」，再把上一天的「今日」折进「本周」。
+#: 三层各按自己的速度更新，上层折完就清空下层（2026-12-13 使用者定）。
+DAILY_FOLD_HOUR = int((_CFG.get("group") or {}).get("dailyFoldHour", 0))
+WEEK_ROLL_DAYS = int((_CFG.get("group") or {}).get("weekRollDays", 7))
 #: 每日自我整理的时点（到点后当天只做一次）
 REFLECT_HOUR = 23
 #: 自我整理的类别 → 状态槽位名。槽位是「当前值 + 历史」的投影，
@@ -769,8 +777,9 @@ class Trust:
         """更新人物树里这个人的叶：一人一条。
 
         - 首次：经闸门建叶（remember_gated，重要度由引擎算）。
-        - 之后：走 forgetting.reinforce 把新观察追加成聚合行——旧内容一条不丢，
-          重复观察零追加（聚合行口径由引擎维护，本处不另写合并逻辑）。
+        - 之后：写进「刚刚」段，只留最近 10 条（与群批次条数对齐）。
+          每晚 24:00 折成「今日」，每天把上一天的「今日」折进「本周」——
+          纸面恒定在「本周 1 + 今日 1 + 刚刚 ≤10」，不再无限变厚。
         群友不是自我，所以挂在「人物树」下当叶，不是当枝。
         """
         rec = rec if isinstance(rec, dict) else self.get(qq)
@@ -781,7 +790,15 @@ class Trust:
         nick = str(rec.get("nick") or qq)
 
         if self.memory.exists(nid):
-            res = self.memory.merge_into(nid, "# 子功能：" + note)
+            # 三层折叠（2026-12-13 使用者定）：新的观察进「刚刚」，只留最近 10 条；
+            # 每晚 24:00 折成「今日」，每天把上一天的「今日」折进「本周」。
+            old = self.memory.get(nid) or {}
+            body = str(old.get("content") or "")
+            stamp = time.strftime("%m-%d %H:%M", time.localtime())
+            line = "- 【" + stamp + "】" + note
+            new_body, _dropped = append_short(body, line)
+            res = self.memory.write_index(node_id=nid, content=new_body,
+                                          tags=["qq", "person", "人物树", "untrusted"])
             if res.get("ok"):
                 self._index_person(nid, nick, qq)
             return res
@@ -3259,6 +3276,71 @@ class Companion:
             return ""
         return out[:600]
 
+    def _merge_lines(self, txt: str, what: str) -> str:
+        """把几条临时印象合成一条。模型失败就原样留最长的那条，不丢干净。"""
+        prompt = (
+            "把下面这些关于同一个群友的临时印象，合成一条" + what + "印象。\n"
+            "要求：\n"
+            "· 只留具体事实——他做过什么、说过什么、和谁是什么关系；"
+            "性格概括可以有，但不能只剩性格；\n"
+            "· 一句到两句，不超过 60 字；\n"
+            "· 不写「他觉得」「可能」「似乎」这类推测，只写看得见的；\n"
+            "· 直接给这一句，不要标题、不要解释。\n\n"
+            "材料：\n" + (txt or "")
+        )
+        raw = self.llm.chat("你只做摘要合并，不加评论。", prompt)
+        if raw.startswith("__ERR__") or not raw.strip():
+            rows = [r for r in (txt or "").splitlines() if r.strip()]
+            return rows[-1][:60] if rows else ""
+        return raw.strip().splitlines()[0][:120]
+
+    def fold_people(self) -> dict:
+        """每晚折一次人物卡：刚刚 → 今日；上一天的今日 → 本周。
+
+        2026-12-13 使用者定：三层各按自己的速度更新，上层折完清空下层。
+        折完纸面只有「本周 1 + 今日 1 + 刚刚 ≤10」，不再随对话无限变厚。
+        """
+        root = Path(self.mem.root)
+        done = skipped = 0
+        log_path = Path(DATA_DIR) / "person_merge.jsonl"
+        for f in root.rglob("person_qq_*.md"):
+            try:
+                node = self.mem.get(f.stem) or {}
+                body = str(node.get("content") or "")
+                short = short_rows(body)
+                day = day_rows(body)
+                week = week_rows(body)
+                if not short and not day:
+                    skipped += 1
+                    continue
+                _sh = "\n".join(strip_prefix(r) for r in short)
+                _dy = "\n".join(strip_prefix(r) for r in day)
+                _wk = "\n".join(strip_prefix(r) for r in week)
+                new_day = self._merge_lines(_sh, "今天的") if short else ""
+                new_week = self._merge_lines((_wk + "\n" + _dy).strip(), "最近七天的") if day else _wk
+                _day_line = ("- 【" + time.strftime("%m-%d", time.localtime()) + "】" + new_day) if new_day else None
+                _week_line = ("- 【滚动 " + str(WEEK_ROLL_DAYS) + " 天】" + new_week) if new_week else None
+                new_body = write_all(body, day=[_day_line] if _day_line else [],
+                                     week=[_week_line] if _week_line else [])
+                res = self.mem.write_index(node_id=f.stem, content=new_body,
+                                           tags=["qq", "person", "人物树", "untrusted"])
+                if not res.get("ok"):
+                    continue
+                done += 1
+                try:
+                    with open(log_path, "a", encoding="utf-8") as fh:
+                        fh.write(json.dumps({"ts": time.time(), "node": f.stem,
+                                             "short_in": len(short), "day_in": len(day),
+                                             "week_in": len(week), "day_out": new_day,
+                                             "week_out": new_week}, ensure_ascii=False) + "\n")
+                except Exception:
+                    pass
+            except Exception as e:
+                log("折叠失败", str(f.stem) + " " + type(e).__name__ + ": " + str(e)[:80])
+        if done:
+            log("折叠", "人物卡折了 " + str(done) + " 张（跳过 " + str(skipped) + "）")
+        return {"ok": True, "done": done, "skipped": skipped}
+
     async def consolidate(self):
         """整理群友发言：印象 / 约定 / 话题；不从入站消息推断自身偏好。
 
@@ -3597,6 +3679,29 @@ async def bucket_worker(c):
 
 
 
+async def fold_worker(c):
+    """每晚 DAILY_FOLD_HOUR 点折一次人物卡（2026-12-13）。
+
+    一天只折一次：把上次折叠的日期记在 data 下，重跑不会重复折。
+    """
+    marker = Path(DATA_DIR) / "person_fold_day.txt"
+    while True:
+        try:
+            now = time.localtime()
+            if now.tm_hour != DAILY_FOLD_HOUR:
+                await asyncio.sleep(600)
+                continue
+            today = time.strftime("%Y-%m-%d", now)
+            done = marker.read_text(encoding="utf-8").strip() if marker.exists() else ""
+            if done == today:
+                await asyncio.sleep(600)
+                continue
+            c.fold_people()
+            marker.write_text(today, encoding="utf-8")
+        except Exception as e:
+            log("折叠失败", type(e).__name__ + ": " + str(e)[:120])
+        await asyncio.sleep(600)
+
 async def dialog_prune_worker(c):
     """每小时清一次超过保留期的群流水（2026-12-13）。"""
     while True:
@@ -3828,6 +3933,7 @@ async def main():
     asyncio.create_task(bucket_worker(c))
     asyncio.create_task(reflect_worker(c))
     asyncio.create_task(dialog_prune_worker(c))
+    asyncio.create_task(fold_worker(c))
     try:
         await c.bot.run()
     finally:
