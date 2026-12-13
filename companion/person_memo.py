@@ -65,9 +65,11 @@ def render_body(head, sec) -> str:
         if not rows:
             continue
         out.append("")
-        title = {"刚刚": "刚刚（最近 " + str(SHORT_KEEP) + " 条）",
-                 "今日": "今日",
-                 "本周": "本周（滚动 " + str(WEEK_DAYS) + " 天）"}[name]
+        # 段名写清它是草稿还是留档（2026-12-13 使用者：垃圾话不该存，
+        # 只有周印象里能核对的原话才算存下来的东西）
+        title = {"刚刚": "刚刚（草稿 · 最近 " + str(SHORT_KEEP) + " 条 · 折完就清）",
+                 "今日": "今日（草稿 · 进周印象后清）",
+                 "本周": "本周（留档 · 滚动 " + str(WEEK_DAYS) + " 天 · 原话可核对）"}[name]
         out.append("## " + title)
         out.extend(rows)
     other = [r for r in sec.get("_other", []) if r.strip()]

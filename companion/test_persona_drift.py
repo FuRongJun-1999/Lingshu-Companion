@@ -1965,3 +1965,34 @@ def test_person_card_legacy_rows_migrate_into_today():
     head, sec = pm.split_body(body)
     assert not any("聚合" in h for h in head), "旧行不该留在头部"
     assert any("聚合" in r for r in sec[pm.SEC_DAY]), "旧行要进今日"
+
+
+def test_noise_filter_drops_group_junk():
+    """群友的垃圾话不该存（2026-12-13）：太短、纯表情、纯笑、纯附和都丢。"""
+    for junk in ("哈哈哈", "草", "[图片]", "[表情]", "。。。", "1", "好", "嗯嗯"):
+        assert q.Companion._is_noise(junk) is True, junk
+    for real in ("别骂了别骂了，落后六个月的版本就坐在这儿吃白饭呢。",
+                 "我现在只是参考了下这个然后把社区能拿到的lora先整下来了"):
+        assert q.Companion._is_noise(real) is False, real
+
+
+def test_weekly_keeps_verbatim_quotes_from_group_log(tmp_path):
+    """周印象留的是能核对的原话，逐字不改（2026-12-13）。"""
+    import person_memo as pm
+    lib = tmp_path / "lib"
+    (lib / "contextual").mkdir(parents=True)
+    import time as _t
+    name = "qq_dialog_" + str(int(_t.time() * 1000)) + "_1004"
+    (lib / "contextual" / (name + ".md")).write_text(
+        "---\nid: " + name + "\n---\n"
+        "# 功能名：群对话\n"
+        "# 生效条件：群 1 里 某甲(777) 说的\n"
+        "# 子功能：[12-13 10:00] 「我那天把显存跑爆了，后来改成半精度才跑通」\n",
+        encoding="utf-8")
+    c = object.__new__(q.Companion)
+    c.mem = q.Memory(str(lib))
+    got = c.pick_quotes("777")
+    assert len(got) == 1
+    assert "我那天把显存跑爆了" in got[0], "原话要逐字保留"
+    assert got[0].startswith("- 【12-13 10:00】")
+    assert c.pick_quotes("999") == [], "不是这个人就不该挑他的"

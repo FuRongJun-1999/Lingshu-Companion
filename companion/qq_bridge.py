@@ -3294,6 +3294,59 @@ class Companion:
             return rows[-1][:60] if rows else ""
         return raw.strip().splitlines()[0][:120]
 
+    def pick_quotes(self, qq: str, limit: int = 3) -> list:
+        """从群流水里挑这个人「能核对的原话」，逐字不改。
+
+        使用者 2026-12-13：群友的垃圾话不该存，只有周印象里能核对的消息原文才存。
+        所以这里只挑有信息量的：太短的、纯表情、纯附和、纯笑的都不要。
+        """
+        root = Path(self.mem.root)
+        cutoff = time.time() - WEEK_ROLL_DAYS * 86400.0
+        cand = []
+        try:
+            for f in root.rglob("qq_dialog_*.md"):
+                name = f.stem
+                ts = 0.0
+                for part in name.split("_"):
+                    if len(part) == 13 and part.isdigit():
+                        ts = int(part) / 1000.0
+                        break
+                if ts and ts < cutoff:
+                    continue
+                raw = f.read_text(encoding="utf-8", errors="replace")
+                if ("(" + str(qq) + ")") not in raw:
+                    continue
+                m = re.search(r"#\s*子功能：\[(.+?)\]\s*「(.+?)」", raw, re.S)
+                if not m:
+                    continue
+                stamp, text = m.group(1).strip(), m.group(2).strip()
+                if self._is_noise(text):
+                    continue
+                cand.append((len(text), ts, stamp, text))
+        except Exception as e:
+            log("挑原话", type(e).__name__ + ": " + str(e)[:80])
+            return []
+        # 越有信息量越靠前：先按长度，再按时间新
+        cand.sort(key=lambda x: (-x[0], -x[1]))
+        out = []
+        for _len, _ts, stamp, text in cand[:limit]:
+            out.append("- 【" + stamp + "】「" + text[:80] + "」")
+        return out
+
+    @staticmethod
+    def _is_noise(text: str) -> bool:
+        """垃圾话：太短、纯标点、纯表情、纯笑、纯附和。"""
+        t = (text or "").strip()
+        if len(t) < 10:
+            return True
+        if t in ("[图片]", "[表情]", "[语音]", "[文件]"):
+            return True
+        if re.fullmatch(r"[\W_]+", t):
+            return True
+        if re.fullmatch(r"[哈呵嘿嘻草靠淦啊哦嗯好]+[哈呵嘿嘻草靠淦啊哦嗯好\W]*", t):
+            return True
+        return False
+
     def fold_people(self) -> dict:
         """每晚折一次人物卡：刚刚 → 今日；上一天的今日 → 本周。
 
@@ -3319,9 +3372,14 @@ class Companion:
                 new_day = self._merge_lines(_sh, "今天的") if short else ""
                 new_week = self._merge_lines((_wk + "\n" + _dy).strip(), "最近七天的") if day else _wk
                 _day_line = ("- 【" + time.strftime("%m-%d", time.localtime()) + "】" + new_day) if new_day else None
-                _week_line = ("- 【滚动 " + str(WEEK_ROLL_DAYS) + " 天】" + new_week) if new_week else None
+                # 周印象 = 能核对的原话 + 一句概括（2026-12-13 使用者：
+                # 群友的垃圾话不该存，只有能核对的消息原文才存）
+                _quotes = self.pick_quotes(f.stem[len("person_qq_"):], limit=3) if new_week else []
+                _week_rows = list(_quotes)
+                if new_week:
+                    _week_rows.append("- 【概括】" + new_week)
                 new_body = write_all(body, day=[_day_line] if _day_line else [],
-                                     week=[_week_line] if _week_line else [])
+                                     week=_week_rows)
                 res = self.mem.write_index(node_id=f.stem, content=new_body,
                                            tags=["qq", "person", "人物树", "untrusted"])
                 if not res.get("ok"):
