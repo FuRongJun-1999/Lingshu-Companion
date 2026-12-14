@@ -2132,4 +2132,26 @@ def test_private_summary_uses_residual_not_prose():
     res = inspect.getsource(q.Companion._summarize_residual)
     assert "不抄原句" in res
     assert "床上只记做过什么和什么感觉" in res
-    assert "偏差：0.00~1.00" in res
+    assert "不要写「偏差」这一行" in res, "偏差不许交给模型打分"
+
+
+def test_delta_comes_from_measured_info_and_emotion():
+    """偏差 = 0.7 信息差 + 0.3 情绪差，两个量都能量出来（2026-12-14）。"""
+    import residual as rs
+    assert rs.W_INFO == 0.7 and rs.W_EMO == 0.3
+    assert rs.info_delta("他把我按在褥子上", ["群里在聊显存"]) == 1.0
+    assert rs.info_delta("嗯，压就压着", ["嗯，压就压着"]) == 0.0
+    assert rs.emo_delta([0.1, 0.6, 0.3]) == 0.6
+    assert abs(rs.combine_delta(0.8, 0.6) - 0.74) < 1e-6
+
+
+def test_history_records_mood_deviation_per_round(tmp_path):
+    """每轮记下她当时的情绪偏离，供以后算偏差用。"""
+    h = q.History(tmp_path / "h.json")
+    h.add("private:1", "他说的", "她说的", emo=0.62)
+    row = h.conv("private:1")["rounds"][-1]
+    assert len(row) == 3 and row[2] == 0.62
+    # 老数据只有两列也要能渲染
+    h.conv("private:1")["rounds"] = [["旧他", "旧她"]]
+    assert "旧她" in h.render("private:1")
+    assert q.Mood(q.DATA_DIR / "qq_mood.json").snapshot() >= 0.0

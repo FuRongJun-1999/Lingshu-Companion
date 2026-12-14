@@ -74,7 +74,8 @@ from recall_dialog import recall as recall_dialog
 from person_memo import (SEC_DAY, SEC_SHORT, SEC_WEEK, append_short, day_rows,
                          short_rows, split_body, strip_prefix, take_short,
                          week_rows, write_all, write_sections)
-from residual import delta_of, parse_residual, render_residual
+from residual import (combine_delta, delta_of, emo_delta, importance_of,
+                       info_delta, parse_residual, render_residual)
 
 SESSION = "qq-companion"
 
@@ -612,6 +613,9 @@ class Mood:
     def value(self, side: str) -> float:
         self._decay()
         return float((self.d.get(side) or {}).get("v") or 0.0)
+    def snapshot(self) -> float:
+        """当前情绪偏离的峰值（0~1）——记偏差用，不掺模型判断（2026-12-14）。"""
+        return max(self.value("self"), self.value("out"))
 
     def word(self) -> str:
         """说人话，给她自己看——她得知道自己现在什么状态，才谈得上自调。"""
@@ -998,9 +1002,11 @@ class History:
             self.data[key] = rec
         return rec
 
-    def add(self, key: str, user_text: str, reply_text: str):
+    def add(self, key: str, user_text: str, reply_text: str, emo: float = 0.0):
+        """加一轮。emo 是这一轮她自己的情绪偏离峰值（2026-12-14），
+        记偏差时用，不再让模型凭感觉打分。老数据只有两列，按 0 处理。"""
         rec = self.conv(key)
-        rec["rounds"].append([user_text, reply_text])
+        rec["rounds"].append([user_text, reply_text, round(float(emo or 0.0), 3)])
         # 超保留轮数就把最老的排队等压缩（先留在 pending，压缩成功才落 digest）
         self._save()
 
@@ -1039,8 +1045,8 @@ class History:
             lines = []
             last_u = last_r = None
             r_cap = PRIVATE_REPLY_KEEP if private else GROUP_REPLY_KEEP
-            for u, r in rounds:
-                u, r = str(u)[:300], str(r)[:r_cap]
+            for row in rounds:
+                u, r = str(row[0])[:300], str(row[1])[:r_cap]
                 if u == last_u and r == last_r:
                     continue                 # 整对重复：只留一条
                 if r == last_r:
@@ -2382,7 +2388,9 @@ class Companion:
                      + (["亲密"] if intimate else []))   # 他的私聊也是外部
         if not res.get("ok"):
             log("记忆", "私聊未落库 " + str(res.get("verdict") or res.get("error"))[:80])
-        self.history.add(conv, text, reply)
+        self.history.add(conv, text, reply,
+                           emo=(self.mood.snapshot()
+                                if getattr(self, 'mood', None) else 0.0))
         self.log_private(qq, text, reply)
         await self.maybe_compress(conv)
         log("私聊", nick + " → " + reply[:40])
@@ -2676,7 +2684,8 @@ class Companion:
             return []
         rounds = (self.history.conv(conv).get("rounds") or [])[-n:]
         out = self.said_recent(conv)
-        for _u, _r in rounds:
+        for _row in rounds:
+            _r = _row[1] if len(_row) > 1 else ""
             if str(_r) not in out:
                 out.append(str(_r))
         return out
@@ -3043,7 +3052,9 @@ class Companion:
             # 群里发不出去（禁言/被踢）就只记账，不当作已回复（2026-12-10）
             log("@回", "没发出去，群里可能被禁言")
             return
-        self.history.add(conv, text, reply)
+        self.history.add(conv, text, reply,
+                           emo=(self.mood.snapshot()
+                                if getattr(self, 'mood', None) else 0.0))
         await self.maybe_compress(conv)
         self.stats["at_replies"] = self.stats.get("at_replies", 0) + 1
         log("@回", item.get("nick") + " → " + reply[:40])
@@ -3274,7 +3285,7 @@ class Companion:
                 self.after_compress_check(conv)
             return
 
-        piece = await self._summarize(old, conv)
+        piece = await self._summarize(old, conv, olds)
         if piece:
             self.history.commit_digest(conv, piece)
             log("压缩", conv + " " + str(len(old)) + " 轮 → " + str(len(piece)) + " 字")
@@ -3305,36 +3316,49 @@ class Companion:
         elif qqs:
             log("压缩校验", conv + " 人物印象与关系都在")
 
-    async def _summarize_residual(self, rounds) -> str:
+    async def _summarize_residual(self, rounds, olds=None) -> str:
         """私聊的压缩不用散文，用残差（2026-12-14 使用者定）。
 
         记忆不是录像，是「预期和实际差了多少」——差得越大记得越牢。
-        所以只留：做过什么 / 预期 / 实际 / 感觉 / 偏差。
-        床上的事只记到做过什么和什么感觉，不抄原句。
+        **偏差不交给模型打分**：只用两个量得出来的数——
+        信息差（这段里有多少旧话里没出现过的）与情绪差（她自己当时的情绪偏离峰值）。
+        模型只写「预期/实际/感觉」三句话。
         """
-        lines_ = []
-        for u, r in rounds:
-            lines_.append("他: " + str(u)[:300])
-            lines_.append("你: " + str(r)[:300])
-        body = "\n".join(lines_)
+        texts, emos = [], []
+        for row in rounds:
+            texts.append(str(row[0])[:300])
+            texts.append(str(row[1])[:300])
+            if len(row) > 2:
+                try:
+                    emos.append(float(row[2]))
+                except Exception:
+                    pass
+        body = "\n".join("他: " + str(row[0])[:300] + "\n你: " + str(row[1])[:300]
+                         for row in rounds)
         prompt = (
-            "把下面这段两个人的对话，压成一条「按偏差记」的记忆。只输出五行，不要别的文字：\n"
+            "把下面这段两个人的对话，压成一条「按偏差记」的记忆。只输出四行，不要别的文字：\n"
             "做过什么：一句话，说清发生了什么，不抄原句\n"
             "预期：事前以为会怎样\n"
             "实际：实际怎样\n"
             "感觉：差出来的那口气是什么（热、疼、空、满、慌、松）\n"
-            "偏差：0.00~1.00，实际和预期差多大。完全如预期写 0.0，整个被掀翻写 1.0\n"
-            "床上只记做过什么和什么感觉，不写具体动作细节。\n\n" + body)
+            "床上只记做过什么和什么感觉，不写具体动作细节。不要写「偏差」这一行。\n\n" + body)
         out = self.llm.chat(self.soul.text(), prompt).strip()
         if not out or out.startswith("__ERR__"):
             return ""
         d = parse_residual(out)
         if not d.get("做过什么"):
             return ""
+        info = 0.0
+        if olds:
+            info = max(info_delta(t, olds) for t in texts)
+        emo = emo_delta(emos)
+        delta = combine_delta(info, emo)
+        src = ("信息差 %.2f｜情绪差 %.2f" % (info, emo))
         return render_residual(d["做过什么"], d["预期"], d["实际"], d["感觉"],
-                               delta_of(out, 0.4))
+                               delta, src)
 
-    async def _summarize(self, rounds, conv: str = "") -> str:
+
+    async def _summarize(self, rounds, conv: str = "", olds=None) -> str:
         """压缩：私聊走残差，群聊记别人说过的事（2026-12-14）。
 
         使用者定：私聊才是主要记忆来源，是她自己的日记；
@@ -3342,7 +3366,7 @@ class Companion:
         """
         private = str(conv).startswith("private:")
         if private:
-            return await self._summarize_residual(rounds)
+            return await self._summarize_residual(rounds, olds)
         lines_ = []
         for u, r in rounds:
             lines_.append("他: " + str(u)[:300])
