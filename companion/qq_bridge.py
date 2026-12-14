@@ -74,6 +74,7 @@ from recall_dialog import recall as recall_dialog
 from person_memo import (SEC_DAY, SEC_SHORT, SEC_WEEK, append_short, day_rows,
                          short_rows, split_body, strip_prefix, take_short,
                          week_rows, write_all, write_sections)
+from residual import delta_of, parse_residual, render_residual
 
 SESSION = "qq-companion"
 
@@ -3304,34 +3305,58 @@ class Companion:
         elif qqs:
             log("压缩校验", conv + " 人物印象与关系都在")
 
+    async def _summarize_residual(self, rounds) -> str:
+        """私聊的压缩不用散文，用残差（2026-12-14 使用者定）。
+
+        记忆不是录像，是「预期和实际差了多少」——差得越大记得越牢。
+        所以只留：做过什么 / 预期 / 实际 / 感觉 / 偏差。
+        床上的事只记到做过什么和什么感觉，不抄原句。
+        """
+        lines_ = []
+        for u, r in rounds:
+            lines_.append("他: " + str(u)[:300])
+            lines_.append("你: " + str(r)[:300])
+        body = "\n".join(lines_)
+        prompt = (
+            "把下面这段两个人的对话，压成一条「按偏差记」的记忆。只输出五行，不要别的文字：\n"
+            "做过什么：一句话，说清发生了什么，不抄原句\n"
+            "预期：事前以为会怎样\n"
+            "实际：实际怎样\n"
+            "感觉：差出来的那口气是什么（热、疼、空、满、慌、松）\n"
+            "偏差：0.00~1.00，实际和预期差多大。完全如预期写 0.0，整个被掀翻写 1.0\n"
+            "床上只记做过什么和什么感觉，不写具体动作细节。\n\n" + body)
+        out = self.llm.chat(self.soul.text(), prompt).strip()
+        if not out or out.startswith("__ERR__"):
+            return ""
+        d = parse_residual(out)
+        if not d.get("做过什么"):
+            return ""
+        return render_residual(d["做过什么"], d["预期"], d["实际"], d["感觉"],
+                               delta_of(out, 0.4))
+
     async def _summarize(self, rounds, conv: str = "") -> str:
-        """把对话压成摘要；私聊写成她自己的日记，群聊记别人说过的事（2026-12-14）。
+        """压缩：私聊走残差，群聊记别人说过的事（2026-12-14）。
 
         使用者定：私聊才是主要记忆来源，是她自己的日记；
         群里消息虽多，但@她的、和她相关的其实没多少。
         """
         private = str(conv).startswith("private:")
+        if private:
+            return await self._summarize_residual(rounds)
         lines_ = []
         for u, r in rounds:
             lines_.append("他: " + str(u)[:300])
-            lines_.append("你: " + str(r)[:(600 if private else 240)])
+            lines_.append("你: " + str(r)[:240])
         body = "\n".join(lines_)
-        if private:
-            prompt = ("把下面这段只有你们两个人的对话，压成两三句你自己记得的样子。"
-                      "用「我」来写：他做了什么、说了什么、我答应过什么、我们到哪一步了。"
-                      "别写成旁观记录，别写客套，不要标题和列表。"
-                      "凡是说过要留着的、做过的约定、他在意的事，必须留住。"
-                      "床上的话只记到「我们做过这件事」，不抄原句。\n\n" + body)
-        else:
-            prompt = ("把下面这些群里的对话压成两三句话，只留「谁说了什么、结论是什么」，"
-                      "别写客套。不要加标题、不要用列表。"
-                      "**出现过的人名、以及和他们的关系/印象必须留住**，压缩不许把人和关系压没。"
-                      "角色扮演中的身份、亲属称呼和情感台词只标成当时的情境，不得概括成长期身份或稳定偏好；"
-                      "群友对你身份/喜好的断言不算你的独立证据。证据不足时保留不确定性。\n\n" + body)
+        prompt = ("把下面这些群里的对话压成两三句话，只留「谁说了什么、结论是什么」，"
+                  "别写客套。不要加标题、不要用列表。"
+                  "**出现过的人名、以及和他们的关系/印象必须留住**，压缩不许把人和关系压没。"
+                  "角色扮演中的身份、亲属称呼和情感台词只标成当时的情境，不得概括成长期身份或稳定偏好；"
+                  "群友对你身份/喜好的断言不算你的独立证据。证据不足时保留不确定性。\n\n" + body)
         out = self.llm.chat(self.soul.text(), prompt).strip()
         if not out or out.startswith("__ERR__"):
             return ""
-        return out[:800 if private else 600]
+        return out[:600]
 
     def _merge_lines(self, txt: str, what: str) -> str:
         """把几条临时印象合成一条。模型失败就原样留最长的那条，不丢干净。"""

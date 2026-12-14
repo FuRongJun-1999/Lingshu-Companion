@@ -2099,9 +2099,37 @@ def test_private_digest_is_her_own_diary(tmp_path):
 
 
 def test_summarize_prompt_splits_private_and_group():
-    """压缩提示分两种口径：私聊第一人称日记，群聊记别人说过的事。"""
+    """压缩口径分叉：私聊走残差，群聊记别人说过的事。"""
     import inspect
     src = inspect.getsource(q.Companion._summarize)
-    assert "你自己记得的样子" in src
-    assert "群里" in src or "群友" in src
+    assert "_summarize_residual" in src, "私聊该走残差"
+    assert "群里" in src or "群友" in src, "群聊口径还在"
     assert "conv: str" in src
+
+
+def test_residual_memory_format_and_delta():
+    """残差式记忆：记偏差，不记全文（2026-12-14 使用者定）。"""
+    import residual as rs
+    body = rs.render_residual("他没急着往里推，停着等我缓过来",
+                              "我以为会疼得想躲开",
+                              "疼是疼，可他停着不动，我就不怕了",
+                              "紧，热，有点慌又有点放心", 0.72)
+    for k in ("做过什么", "预期", "实际", "感觉", "偏差"):
+        assert "# " + k + "：" in body, k
+    assert rs.delta_of(body) == 0.72
+    assert rs.importance_of(body) == 0.72, "偏差就是重要性"
+    # 没有偏差字段的普通文本，按默认
+    assert rs.importance_of("普通一段话") == 0.5
+    # 偏差超界会被夹住
+    assert rs.delta_of(rs.render_residual("a", "b", "c", "d", 2.0)) == 1.0
+
+
+def test_private_summary_uses_residual_not_prose():
+    """私聊压缩走残差，群聊仍是散文摘要。"""
+    import inspect
+    src = inspect.getsource(q.Companion._summarize)
+    assert "if private:" in src and "_summarize_residual" in src
+    res = inspect.getsource(q.Companion._summarize_residual)
+    assert "不抄原句" in res
+    assert "床上只记做过什么和什么感觉" in res
+    assert "偏差：0.00~1.00" in res
