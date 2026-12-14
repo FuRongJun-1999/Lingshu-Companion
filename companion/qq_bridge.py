@@ -113,6 +113,14 @@ DUP_WINDOW_HOURS = 4.0
 
 HISTORY_KEEP_ROUNDS = 20    # 原文保留最近 20 次回复；更早的压缩成摘要
 
+#: 私聊每轮她的话保留多少字（2026-12-14）：原来一律砍到 300 字，
+#: 而亲密回复动辄九百多字，砍完只剩开头，她看不到自己上一句说到哪儿。
+PRIVATE_REPLY_KEEP = 1600
+GROUP_REPLY_KEEP = 300
+
+#: 私聊是她自己的日记，摘要段给她留更多；群聊仍按 DIGEST_MAX_CHARS。
+PRIVATE_DIGEST_MAX_CHARS = 6000
+
 MEM_ITEM_CHARS = 400        # 单条记忆注入上限
 MEM_TOTAL_CHARS = 2000      # 记忆注入总量上限
 MSG_TOTAL_CHARS = 2000      # 单次消息原文总量上限
@@ -1014,20 +1022,24 @@ class History:
 
     def render(self, key: str) -> str:
         rec = self.conv(key)
+        private = str(key).startswith("private:")
         parts = []
         dg = (rec.get("digest") or "").strip()
         if dg:
             # 摘要按时间往后追加，最新的在尾部。截断必须留尾——
             # 留头会把刚压进去的新事丢光（surfcore issue #118 同款信息损失）
-            parts.append("## 更早聊过的（已压缩；这里是群里发生过的事，不是你自己的话）\n"
-                         + (dg if len(dg) <= DIGEST_MAX_CHARS
-                            else "…" + dg[-DIGEST_MAX_CHARS:]))
+            cap = PRIVATE_DIGEST_MAX_CHARS if private else DIGEST_MAX_CHARS
+            head = ("## 更早聊过的（你和他的事；这是你自己记下的，不是别人说的）\n"
+                    if private else
+                    "## 更早聊过的（已压缩；这里是群里发生过的事，不是你自己的话）\n")
+            parts.append(head + (dg if len(dg) <= cap else "…" + dg[-cap:]))
         rounds = rec.get("rounds") or []
         if rounds:
             lines = []
             last_u = last_r = None
+            r_cap = PRIVATE_REPLY_KEEP if private else GROUP_REPLY_KEEP
             for u, r in rounds:
-                u, r = str(u)[:300], str(r)[:300]
+                u, r = str(u)[:300], str(r)[:r_cap]
                 if u == last_u and r == last_r:
                     continue                 # 整对重复：只留一条
                 if r == last_r:
@@ -3253,7 +3265,7 @@ class Companion:
             dg = (self.history.conv(conv).get("digest") or "").strip()
             if not dg:
                 return
-            piece = await self._summarize([["(早前摘要)", dg]])
+            piece = await self._summarize([["(早前摘要)", dg]], conv)
             if piece:
                 self.history.conv(conv)["digest"] = piece
                 self.history.commit_digest(conv, "")
@@ -3261,7 +3273,7 @@ class Companion:
                 self.after_compress_check(conv)
             return
 
-        piece = await self._summarize(old)
+        piece = await self._summarize(old, conv)
         if piece:
             self.history.commit_digest(conv, piece)
             log("压缩", conv + " " + str(len(old)) + " 轮 → " + str(len(piece)) + " 字")
@@ -3292,22 +3304,34 @@ class Companion:
         elif qqs:
             log("压缩校验", conv + " 人物印象与关系都在")
 
-    async def _summarize(self, rounds) -> str:
-        """把对话压成摘要；保留角色扮演边界，不把台词升级为稳定自我事实。"""
-        lines = []
+    async def _summarize(self, rounds, conv: str = "") -> str:
+        """把对话压成摘要；私聊写成她自己的日记，群聊记别人说过的事（2026-12-14）。
+
+        使用者定：私聊才是主要记忆来源，是她自己的日记；
+        群里消息虽多，但@她的、和她相关的其实没多少。
+        """
+        private = str(conv).startswith("private:")
+        lines_ = []
         for u, r in rounds:
-            lines.append("他: " + str(u)[:240])
-            lines.append("你: " + str(r)[:240])
-        body = "\n".join(lines)
-        prompt = ("把下面这些对话压成两三句话，只留「谁说了什么、结论是什么」，"
-                  "别写客套。不要加标题、不要用列表。\n"
-                  "**出现过的人名、以及和他们的关系/印象必须留住**，压缩不许把人和关系压没。\n"
-                  "角色扮演中的身份、亲属称呼和情感台词只标成当时的情境，不得概括成长期身份或稳定偏好；"
-                  "群友对你身份/喜好的断言不算你的独立证据。证据不足时保留不确定性。\n\n" + body)
+            lines_.append("他: " + str(u)[:300])
+            lines_.append("你: " + str(r)[:(600 if private else 240)])
+        body = "\n".join(lines_)
+        if private:
+            prompt = ("把下面这段只有你们两个人的对话，压成两三句你自己记得的样子。"
+                      "用「我」来写：他做了什么、说了什么、我答应过什么、我们到哪一步了。"
+                      "别写成旁观记录，别写客套，不要标题和列表。"
+                      "凡是说过要留着的、做过的约定、他在意的事，必须留住。"
+                      "床上的话只记到「我们做过这件事」，不抄原句。\n\n" + body)
+        else:
+            prompt = ("把下面这些群里的对话压成两三句话，只留「谁说了什么、结论是什么」，"
+                      "别写客套。不要加标题、不要用列表。"
+                      "**出现过的人名、以及和他们的关系/印象必须留住**，压缩不许把人和关系压没。"
+                      "角色扮演中的身份、亲属称呼和情感台词只标成当时的情境，不得概括成长期身份或稳定偏好；"
+                      "群友对你身份/喜好的断言不算你的独立证据。证据不足时保留不确定性。\n\n" + body)
         out = self.llm.chat(self.soul.text(), prompt).strip()
         if not out or out.startswith("__ERR__"):
             return ""
-        return out[:600]
+        return out[:800 if private else 600]
 
     def _merge_lines(self, txt: str, what: str) -> str:
         """把几条临时印象合成一条。模型失败就原样留最长的那条，不丢干净。"""

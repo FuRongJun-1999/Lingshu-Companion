@@ -2071,3 +2071,37 @@ def test_dup_thresholds_for_private_short_and_long():
     assert "6 个字" in hit, hit
     # 只重合 5 字：不撞
     assert asyncio.run(c.dup_reason("）手别凉着，我这会儿还热着呢呀啊", "private:1")) == ""
+
+
+def test_private_history_keeps_full_reply(tmp_path):
+    """私聊历史不再把她的话砍到 300 字（2026-12-14 没接上上文的根）。"""
+    assert q.PRIVATE_REPLY_KEEP == 1600
+    assert q.GROUP_REPLY_KEEP == 300
+    h = q.History(tmp_path / "h.json")
+    long_reply = "开头一句。" + "中间很多具体动作。" * 60 + "结尾这一句很关键。"
+    h.add("private:1", "他说的", long_reply)
+    out = h.render("private:1")
+    assert long_reply[-10:] in out, "结尾不能被砍掉"
+    # 群里仍按 300
+    h.add("group:1", "他说的", long_reply)
+    gout = h.render("group:1")
+    assert long_reply[-10:] not in gout
+
+
+def test_private_digest_is_her_own_diary(tmp_path):
+    """私聊摘要段要写成「你和他的事」，群聊才是「群里发生过的事」。"""
+    h = q.History(tmp_path / "h.json")
+    h.commit_digest("private:1", "他答应周末带我去看海")
+    h.commit_digest("group:1", "群友在聊显存")
+    assert "你和他的事" in h.render("private:1")
+    assert "群里发生过的事" not in h.render("private:1")
+    assert "群里发生过的事" in h.render("group:1")
+
+
+def test_summarize_prompt_splits_private_and_group():
+    """压缩提示分两种口径：私聊第一人称日记，群聊记别人说过的事。"""
+    import inspect
+    src = inspect.getsource(q.Companion._summarize)
+    assert "你自己记得的样子" in src
+    assert "群里" in src or "群友" in src
+    assert "conv: str" in src
