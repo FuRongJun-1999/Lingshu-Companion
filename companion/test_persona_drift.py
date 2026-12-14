@@ -994,7 +994,8 @@ def test_same_voice_ignores_punctuation():
     # 开头一样就是同一句在原地打转，尾巴换过也算撞车
     assert q.same_voice("手伸过来啊，光喊我够不着", "手伸过来啊，光喊我撒给谁看")
     # 差一个虚词也算同一骨架（实况 18:34：手伸过来啊，光说朋友，我撒给谁看）
-    assert q.same_voice("手伸过来，撒完别急着撤", "手伸过来啊，光说朋友，我撒给谁看")
+    # 2026-12-14 开头判据从 4 字放宽到 6 字：前 4 字一样不再算撞车
+    assert not q.same_voice("手伸过来，撒完别急着撤", "手伸过来啊，光说朋友，我撒给谁看")
     assert not q.same_voice("手别缩", "肚皮不随便露")
 
 
@@ -1263,11 +1264,11 @@ def test_stale_template_is_caught(tmp_path):
     assert asyncio.run(c.dup_reason("索引先重建", conv)) == ""
 
 
-def test_five_char_run_counts_as_repeat():
-    """连续 5 个字跟说过的记忆串一样就算复读（使用者 2026-12-07 定）。"""
-    assert q.REPEAT_N == 5
-    assert q.repeat_chunk("索引先重建再说", ["索引先重建再谈别的"])
-    assert q.repeat_chunk("摸了半天也没", ["摸了半天也没摸对"])
+def test_six_char_run_counts_as_repeat():
+    """连续 6 个字跟说过的记忆串一样就算复读（使用者 2026-12-14 定，原 5）。"""
+    assert q.REPEAT_N == 6
+    assert q.repeat_chunk("索引先重建再说吧", ["索引先重建再谈别的"])
+    assert q.repeat_chunk("摸了半天也没摸对", ["摸了半天也没摸对"])
     assert q.repeat_chunk("擦了重来", ["索引先重建再谈别的"]) == ""
 
 
@@ -2046,3 +2047,27 @@ def test_provider_model_matches_what_the_endpoint_serves():
     """
     assert q.PROVIDER["model"] == "deepseek-flash", q.PROVIDER["model"]
     assert q.PROVIDER["base_url"] == "https://api.deepseek.com/v1"
+
+
+def test_dup_thresholds_for_private_short_and_long():
+    """私聊少于 16 字不判；长句按连续 6 字判（2026-12-14）。"""
+    assert q.REPEAT_N == 6
+    assert q.VOICE_SAME_HEAD == q.REPEAT_N, "开头判据要和连续字数一致，4 字太紧"
+    assert q.PRIVATE_SHORT_SKIP == 16
+
+    old = "）亲爱的你，手别凉着往上贴。捂热了再揉，揉进去些，别只在口上绕着"
+
+    async def voices(_conv):
+        return [old]
+
+    c = object.__new__(q.Companion)
+    c.recent_voices = voices
+    # 私聊 10 字：不撞
+    assert asyncio.run(c.dup_reason("）亲爱的你，先贴着不动", "private:1")) == ""
+    # 私聊整句一模一样但只有 16 字以下：也不撞（整句重复也不判）
+    assert asyncio.run(c.dup_reason("）亲爱的你，先贴着不动", "private:1")) == ""
+    # 连续 6 字重合且够长：撞
+    hit = asyncio.run(c.dup_reason("）手别凉着往上贴，我这会儿还热着呢", "private:1"))
+    assert "6 个字" in hit, hit
+    # 只重合 5 字：不撞
+    assert asyncio.run(c.dup_reason("）手别凉着，我这会儿还热着呢呀啊", "private:1")) == ""

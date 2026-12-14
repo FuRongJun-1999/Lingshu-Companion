@@ -1166,11 +1166,15 @@ def _scrape_json_field(text: str) -> str:
 _PUNCT = re.compile(r"[，。！？、；：,.!?;:~～\s…—─]")
 
 
+#: 复读判据：与近期说过的记忆串有连续 6 个字一样就算（2026-12-14 使用者定，原 5）
+#: 5 字太紧——亲密对话里「）亲爱的你」这种开头几乎每轮都有，逼着她重写三次。
+REPEAT_N = 6
 #: 撞车判据的开头长度：去掉标点后前几个字一样就算同一句。
-#: 实测（2026-12-05）她连着发「手伸过来啊，光喊我够不着」和「…光喊我撒给谁看」，
-#: 整体不相等、开头一模一样，只比全等会全漏。5 字还漏「手伸过来，撒完别急着撤」
-#: 对「手伸过来啊，光说朋友」，差一个虚词就抓不住，所以收到 4 字。
-VOICE_SAME_HEAD = 4
+#: 2026-12-14 使用者定：长句按「连续 6 字」判，4 字放宽到 6。
+#: 4 字实测太紧——亲密对话里「）亲爱的你」这种开头几乎每轮都有，
+#: 结果每句都被判撞车，重写三次还发不出去（22:13、22:20、22:23 三连）。
+#: 原来 5 字也漏过「手伸过来」这类近似句，现在统一由 repeat_chunk 的 6 字滑窗兜底。
+VOICE_SAME_HEAD = REPEAT_N
 
 
 #: 正则型负记忆在提示里说人话，别把 re: 原文杵给她看。
@@ -1239,22 +1243,25 @@ def template_hit(text: str, olds, window: int = 5) -> str:
     return ""
 
 
-#: 复读判据：与近期说过的记忆串有连续 5 个字一样就算（2026-12-07 使用者定）
-REPEAT_N = 5
+
+#: 私聊里少于这个字数的短句不判重复（2026-12-14 使用者定）。
+#: 短句可换的字本来就少，硬判等于每句都得躲；只数去掉标点后的字。
+PRIVATE_SHORT_SKIP = 16
 
 
 def _ngrams(text: str, n: int = REPEAT_N) -> set:
+    """去掉标点后切成 n 字滑窗。"""
     t = _PUNCT.sub("", text or "")
     return {t[i:i + n] for i in range(max(0, len(t) - n + 1))}
 
 
-def repeat_chunk(text: str, olds) -> str:
-    """回一个连着重了 5 个字的片段；没有就回空。"""
-    mine = _ngrams(text)
+def repeat_chunk(text: str, olds, n: int = REPEAT_N) -> str:
+    """回一个连着重了 n 个字的片段；没有就回空。"""
+    mine = _ngrams(text, n)
     if not mine:
         return ""
     for old in olds:
-        hit = mine & _ngrams(old)
+        hit = mine & _ngrams(old, n)
         if hit:
             return sorted(hit)[0]
     return ""
@@ -2729,17 +2736,23 @@ class Companion:
 
 
     async def dup_reason(self, cand: str, conv: str) -> str:
-        """撞车：整句一样、半句一样、或者换个词把同一句又说一遍。"""
+        """撞车：整句一样、半句一样、或者换个词把同一句又说一遍。
+
+        2026-12-14 使用者定：私聊里少于 PRIVATE_SHORT_SKIP 字的短句不判重复
+        （短句可换的字本来就少，硬判等于每句都得躲），只挡整句一模一样。
+        """
         if not cand or not conv:
             return ""
         olds = await self.recent_voices(conv)
         if not olds:
             return ""
+        if conv.startswith("private:") and len(_PUNCT.sub("", cand or "")) < PRIVATE_SHORT_SKIP:
+            return ""        # 私聊短句：整句重复也不判，直接放行
         if any(same_voice(cand, o) for o in olds):
             return "这句你刚说过"
         hit = repeat_chunk(cand, olds)
         if hit:
-            return "连着 5 个字跟刚说过的一样：" + hit
+            return "连着 " + str(REPEAT_N) + " 个字跟刚说过的一样：" + hit
         tpl = template_hit(cand, olds)
         if tpl:
             return "「" + tpl + "」这个说法刚用过"
