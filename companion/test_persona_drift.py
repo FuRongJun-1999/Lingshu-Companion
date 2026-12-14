@@ -2036,3 +2036,13 @@ def test_soft_words_do_not_count_as_privacy_hits():
     src = inspect.getsource(q.Companion.note_privacy)
     assert "PRIVACY_SOFT_KEYS" in src
     assert "if soft and not hits:" in src, "软词要先拦下"
+
+
+def test_provider_model_matches_what_the_endpoint_serves():
+    """配置里的模型名必须等于端点实际回报的（2026-12-14）。
+
+    事故：配置写 deepseek-chat，请求回来 model=deepseek-flash，
+    官方账单也是 flash 的价——配置与实际不一致，等于不知道在给谁付钱。
+    """
+    assert q.PROVIDER["model"] == "deepseek-flash", q.PROVIDER["model"]
+    assert q.PROVIDER["base_url"] == "https://api.deepseek.com/v1"

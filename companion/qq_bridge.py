@@ -125,10 +125,12 @@ PROVIDER = {
     "base_url": "https://api.deepseek.com/v1",
     # 2026-12-10 换回官方：yeta 中转加了 Cloudflare UA 拦，默认 UA 一律 403 code 1010。
     # 官方 DeepSeek 直连无此层；key 从系统环境变量 DEEPSEEK_API_KEY 取。
-    # 官方标准版（2026-12-05 换）。原先是 v4.1-flash-uncensored，实测它对
-    # 「能不能」的许可先验太松：同 system 同问，uncensored 3/3 应下「过来亲亲」，
-    # 标准版 3/3 划界；且会把「只准摸头摸手」读成「摸头之外也行」。
-    "model": "deepseek-chat",
+    # 2026-12-14 对齐实际：原写 deepseek-chat，端点把它映射成 flash
+    # （请求 chat 回报 model=deepseek-flash，官方账单也是 flash 的价）。
+    # 配置与实际不一致比选错模型更糟——你不知道自己在给哪个模型付钱。
+    # 官方标准版（2026-12-05 换）：原先是 v4.1-flash-uncensored，实测它对
+    # 「能不能」的许可先验太松，标准版 3/3 划界。
+    "model": "deepseek-flash",
     "key_ref": "DEEPSEEK_API_KEY",
 }
 #: config 的 llm.model 可覆盖，免得换模型还要改代码。
