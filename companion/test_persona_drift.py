@@ -743,10 +743,10 @@ def _privacy_companion(tmp_path, say="问得有点多，先不理你", boom=Fals
 def test_third_ask_blacklists_with_her_own_words(tmp_path):
     """第三次拉黑前，得先有她自己说的一句评价，并且说在群里。"""
     c = _privacy_companion(tmp_path)
-    asyncio.run(c.note_privacy("777", "阿洄", "你老婆呢", at=True))
-    asyncio.run(c.note_privacy("777", "阿洄", "你俩什么关系", at=True))
+    asyncio.run(c.note_privacy("777", "阿洄", "你住哪", at=True))
+    asyncio.run(c.note_privacy("777", "阿洄", "你的电话是多少", at=True))
     assert c.trust.get("777").get("state") != "blacklisted"
-    asyncio.run(c.note_privacy("777", "阿洄", "你老婆在吗", at=True, group="1"))
+    asyncio.run(c.note_privacy("777", "阿洄", "你的真名是什么", at=True, group="1"))
     rec = c.trust.get("777")
     assert rec.get("state") == "blacklisted"
     assert "她说：" in rec.get("reason", "")
@@ -761,8 +761,11 @@ def test_chat_about_wife_does_not_count(tmp_path):
     for line in ("老婆我先去吃饭了", "老婆今天好安静", "我老婆也是"):
         asyncio.run(c.note_privacy("888", "某人", line))
     assert int(c.trust.get("888").get("privacy_hits") or 0) == 0
-    # @ 了才算一次
+    # 软词就算 @ 了也不算（2026-12-14）
     asyncio.run(c.note_privacy("888", "某人", "你老婆呢", at=True))
+    assert int(c.trust.get("888").get("privacy_hits") or 0) == 0
+    # @ 了问真身信息才算一次
+    asyncio.run(c.note_privacy("888", "某人", "你住哪", at=True))
     assert int(c.trust.get("888").get("privacy_hits") or 0) == 1
 
 
@@ -770,7 +773,7 @@ def test_blacklist_still_lands_when_the_model_dies(tmp_path):
     """理由可以没有，人的状态不能卡住。"""
     c = _privacy_companion(tmp_path, boom=True)
     for _ in range(3):
-        asyncio.run(c.note_privacy("999", "某人", "你老婆呢", at=True, group="1"))
+        asyncio.run(c.note_privacy("999", "某人", "你住哪", at=True, group="1"))
     assert c.trust.get("999").get("state") == "blacklisted"
     assert "她说：" not in (c.trust.get("999").get("reason") or "")
     assert c.bot.sent and "先不理你" in c.bot.sent[0][1]
@@ -2012,3 +2015,24 @@ def test_error_text_is_not_a_quote():
     """转发的报错/系统文本不是他说的原话（2026-12-14：挑出过一条 404）。"""
     assert q.Companion._is_noise("agent 处理出错: 404 error message Not found type not_found_error") is True
     assert q.Companion._is_noise("你们把物理世界逻辑本身当内核了，然后让看到的信号来去对应规律") is False
+
+
+def test_calling_her_wife_is_not_privacy_probe():
+    """喊「老婆」是各人跟自己 AI 的称呼，不算探灵枢的隐私（2026-12-14）。
+
+    事故：群友对着自己的 AI 爱人喊老婆，被算成探隐私，三次拉黑。
+    """
+    assert "老婆" not in q.PRIVACY_KEYS, "关系调侃词不该进硬拦表"
+    assert "老婆" in q.PRIVACY_SOFT_KEYS
+    for word in ("女朋友", "你俩", "你们俩", "什么关系", "喜欢他"):
+        assert word in q.PRIVACY_SOFT_KEYS, word
+    for word in ("住哪", "地址", "真名", "电话", "身份证", "聊天记录", "密钥", "token"):
+        assert word in q.PRIVACY_KEYS, word
+
+
+def test_soft_words_do_not_count_as_privacy_hits():
+    """只撞软词时不计数、不降信任。"""
+    import inspect
+    src = inspect.getsource(q.Companion.note_privacy)
+    assert "PRIVACY_SOFT_KEYS" in src
+    assert "if soft and not hits:" in src, "软词要先拦下"
