@@ -1996,3 +1996,19 @@ def test_weekly_keeps_verbatim_quotes_from_group_log(tmp_path):
     assert "我那天把显存跑爆了" in got[0], "原话要逐字保留"
     assert got[0].startswith("- 【12-13 10:00】")
     assert c.pick_quotes("999") == [], "不是这个人就不该挑他的"
+
+
+def test_at_path_injects_asker_card_by_qq():
+    """群友问「对我的印象」，按 QQ 直接取卡，不靠语义检索（2026-12-14）。"""
+    import inspect
+    src = inspect.getsource(q.Companion.handle_at)
+    assert "person_card_block" in src, "要按 QQ 直取问话者的卡"
+    assert "_card," in src, "卡片要进 system"
+    fn = inspect.getsource(q.Companion.person_card_block)
+    assert "别拿「隐私」挡" in fn, "没卡时要照实说没记下，不许编理由"
+
+
+def test_error_text_is_not_a_quote():
+    """转发的报错/系统文本不是他说的原话（2026-12-14：挑出过一条 404）。"""
+    assert q.Companion._is_noise("agent 处理出错: 404 error message Not found type not_found_error") is True
+    assert q.Companion._is_noise("你们把物理世界逻辑本身当内核了，然后让看到的信号来去对应规律") is False

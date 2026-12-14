@@ -2945,6 +2945,8 @@ class Companion:
                                     exclude_tags=("对话",),
                                     # 群里只认人物卡：群友说的话不是知识，检索其他类只会把话题带歪（2026-12-13）
                                     include_tags=("person",))
+        # 问话者的卡按 QQ 直接取：语义检索命不准「对我的印象」这类问法（2026-12-14）
+        _card = self.person_card_block(str(item.get("qq") or ""), str(item.get("nick") or ""))
         hist = self.history.render(conv)
         system = build_system(
             self.soul, "\n\n".join(
@@ -2952,6 +2954,7 @@ class Companion:
                                 "private" if conv.startswith("private:") else "group"),
                             self.recall_block(conv, text),
                             self.corpus.block(text),
+                            _card,
                             fmt_mem(mems, self.trust,
                                     audience="private" if conv.startswith("private:") else "group"),
                             hist] if p))
@@ -3294,6 +3297,41 @@ class Companion:
             return rows[-1][:60] if rows else ""
         return raw.strip().splitlines()[0][:120]
 
+    def person_card_block(self, qq: str, nick: str = "") -> str:
+        """把「正在问她话的这个人」的卡直接摆到她眼前。
+
+        2026-12-14：群友问「你对我的印象是什么」，语义检索一条也命不准
+        （实测三种问法全返空），她手上没材料就只好编「印象是隐私，不往外报」。
+        这里按 QQ 精确取卡，不靠检索猜。没卡就明说没记下，别编理由。
+        """
+        nid = "person_qq_" + str(qq)
+        node = self.mem.get(nid) or {}
+        body = str(node.get("content") or "")
+        if not body.strip():
+            return ("## 问话的这个人（" + str(nick or qq) + "，" + str(qq) + "）\n"
+                    "你手上没有他的卡——这阵子关于他，你一条也没记下。\n"
+                    "他要问你对他什么印象，就照实说没记下，别编理由、别拿「隐私」挡。\n")
+        head, sec = split_body(body)
+        base = ""
+        for line in head:
+            if line.startswith("# 子功能："):
+                base = line[len("# 子功能："):].strip()
+        week = week_rows(body)
+        day = day_rows(body)
+        short = short_rows(body)
+        rows = ["## 问话的这个人（" + str(nick or qq) + "，" + str(qq) + "）——你自己记下的",
+                "（这是你自己记的，可以说给他听；原话可核对的照原话说，别加工成评语）",]
+        if base:
+            rows.append("· 总体：" + base)
+        for r in week[:3]:
+            rows.append("· 本周原话：" + strip_prefix(r))
+        for r in day[:2]:
+            rows.append("· 今天：" + strip_prefix(r))
+        for r in short[-3:]:
+            rows.append("· 刚说的：" + strip_prefix(r))
+        rows.append("（他要问你对他的印象，就把上面这些按事实复述；没有的就直说没有，别编。）")
+        return "\n".join(rows) + "\n"
+
     def pick_quotes(self, qq: str, limit: int = 3) -> list:
         """从群流水里挑这个人「能核对的原话」，逐字不改。
 
@@ -3344,6 +3382,14 @@ class Companion:
         if re.fullmatch(r"[\W_]+", t):
             return True
         if re.fullmatch(r"[哈呵嘿嘻草靠淦啊哦嗯好]+[哈呵嘿嘻草靠淦啊哦嗯好\W]*", t):
+            return True
+        # 转发系统/报错文本不是他的话（2026-12-14：挑出过一条 404 报错当原话）
+        if re.search(r"(处理出错|not_found_error|Traceback|\\b404\\b|\\b500\\b|invalid_request)", t, re.I):
+            return True
+        if t.count("{") >= 2 or t.count("\\n") >= 2:
+            return True
+        # 中文占比太低的多是转发的英文报错/日志
+        if len(re.findall(r"[一-鿿]", t)) < 6:
             return True
         return False
 
