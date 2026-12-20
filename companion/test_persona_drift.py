@@ -2155,3 +2155,11 @@ def test_history_records_mood_deviation_per_round(tmp_path):
     h.conv("private:1")["rounds"] = [["旧他", "旧她"]]
     assert "旧她" in h.render("private:1")
     assert q.Mood(q.DATA_DIR / "qq_mood.json").snapshot() >= 0.0
+
+
+def test_compress_has_a_reference_for_info_delta(tmp_path):
+    """压旧轮次时信息差要有参照（留着的原文 + 已压的摘要），不能引用不存在的变量。"""
+    import inspect
+    src = inspect.getsource(q.Companion.maybe_compress)
+    assert "_ref" in src and "olds" not in src.split("_ref")[0][-40:], "不许再引用未定义的 olds"
+    assert "_summarize(old, conv, _ref)" in src

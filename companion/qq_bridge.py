@@ -3285,7 +3285,12 @@ class Companion:
                 self.after_compress_check(conv)
             return
 
-        piece = await self._summarize(old, conv, olds)
+        # 信息差的参照：她后来还留着的原文 + 已压过的摘要（都是「她早就说过的话」）
+        _ref = [[r[0], r[1]] for r in (self.history.conv(conv).get("rounds") or [])]
+        _dg = (self.history.conv(conv).get("digest") or "").strip()
+        if _dg:
+            _ref.append([_dg, _dg])
+        piece = await self._summarize(old, conv, _ref)
         if piece:
             self.history.commit_digest(conv, piece)
             log("压缩", conv + " " + str(len(old)) + " 轮 → " + str(len(piece)) + " 字")
